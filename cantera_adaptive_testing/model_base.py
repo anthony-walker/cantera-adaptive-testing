@@ -38,6 +38,13 @@ class ModelBase(object):
         self.options.setdefault("advance_kwargs", {})
         self.options.setdefault("enable_falloff", False) # true means not enabled
         self.options.setdefault("enable_thirdbody", False)
+        # cross-reactor (connector) Jacobian terms: flow devices and walls couple
+        # a reactor's Jacobian row to a neighboring reactor's state. False (the
+        # historical default) keeps them skipped, matching prior benchmark data.
+        self.options.setdefault("enable_flow_devices", False)
+        self.options.setdefault("enable_walls", False)
+        self.options.setdefault("enable_connector_composition_dependence", False)
+        self.options.setdefault("enable_connector_pressure_composition_dependence", False)
         self.options.setdefault("fuel", None)
         self.options.setdefault("air", "O2:1.0, N2:3.76")
         self.options.setdefault("surface", None)
@@ -48,6 +55,7 @@ class ModelBase(object):
         self.options.setdefault("remove_thirdbody", False)
         self.options.setdefault("gphase", "gas")
         self.options.setdefault("sphase", "surface")
+        self.options.setdefault("inert_surface", False)
         # set default to append surface fuel
         self.options.setdefault("append_surface_fuel", False)
         # number of reactors for n_reactors problem
@@ -89,6 +97,14 @@ class ModelBase(object):
             self.classifiers.append("etb")
         if self.enable_falloff:
             self.classifiers.append("efo")
+        if self.enable_flow_devices:
+            self.classifiers.append("efd")
+        if self.enable_walls:
+            self.classifiers.append("ewl")
+        if self.enable_connector_composition_dependence:
+            self.classifiers.append("ecd")
+        if self.enable_connector_pressure_composition_dependence:
+            self.classifiers.append("epd")
         if self.replace_reactions and (self.remove_thirdbody or self.remove_falloff):
             self.classifiers.append('rep')
         # get directors for figures and data
@@ -114,6 +130,7 @@ class ModelBase(object):
         self.not_modified = True
         self.surface = ""
         self.sphase = ""
+        self.bphase = ""
         self.surfname = ""
 
     @property
@@ -231,6 +248,38 @@ class ModelBase(object):
         self.options["enable_thirdbody"] = value
 
     @property
+    def enable_flow_devices(self):
+        return self.options["enable_flow_devices"]
+
+    @enable_flow_devices.setter
+    def enable_flow_devices(self, value):
+        self.options["enable_flow_devices"] = value
+
+    @property
+    def enable_walls(self):
+        return self.options["enable_walls"]
+
+    @enable_walls.setter
+    def enable_walls(self, value):
+        self.options["enable_walls"] = value
+
+    @property
+    def enable_connector_composition_dependence(self):
+        return self.options["enable_connector_composition_dependence"]
+
+    @enable_connector_composition_dependence.setter
+    def enable_connector_composition_dependence(self, value):
+        self.options["enable_connector_composition_dependence"] = value
+
+    @property
+    def enable_connector_pressure_composition_dependence(self):
+        return self.options["enable_connector_pressure_composition_dependence"]
+
+    @enable_connector_pressure_composition_dependence.setter
+    def enable_connector_pressure_composition_dependence(self, value):
+        self.options["enable_connector_pressure_composition_dependence"] = value
+
+    @property
     def fuel(self):
         return self.options["fuel"]
 
@@ -277,6 +326,14 @@ class ModelBase(object):
     @gphase.setter
     def gphase(self, value):
         self.options["gphase"] = value
+
+    @property
+    def inert_surface(self):
+        return self.options["inert_surface"]
+
+    @inert_surface.setter
+    def inert_surface(self, value):
+        self.options["inert_surface"] = value
 
     @property
     def sphase(self):
@@ -369,7 +426,7 @@ class ModelBase(object):
     def __del__(self):
         if self.log and self.yaml_data:
             yaml = ruamel.yaml.YAML()
-            self.yaml_file = "-".join(filter(None, self.classifiers + [str(random.randint(1e12, 1e13))])) + ".yaml"
+            self.yaml_file = "-".join(filter(None, self.classifiers + [str(random.randint(int(1e12), int(1e13)))])) + ".yaml"
             with open(os.path.join(self.data_dir, self.yaml_file), 'w') as f:
                 yaml.dump(self.yaml_data, f)
 
@@ -472,10 +529,35 @@ class ModelBase(object):
         if self.preconditioned:
             self.precon = ct.AdaptivePreconditioner()
             self.precon.threshold = self.threshold
+            # optional ILUT factorization controls; flow-coupled networks can
+            # need a fuller factorization than the defaults (see the
+            # cracker_combustor study)
+            if self.options.get("ilut_fill_factor") is not None:
+                self.precon.ilut_fill_factor = self.options["ilut_fill_factor"]
+            if self.options.get("ilut_drop_tol") is not None:
+                self.precon.ilut_drop_tol = self.options["ilut_drop_tol"]
             self.net.preconditioner = self.precon
             self.net.derivative_settings = {"skip-falloff": not self.enable_falloff,
                 "skip-third-bodies": not self.enable_thirdbody,
-                "skip-coverage-dependence": True, "skip-electrochemistry": True, "skip-flow-devices": True, "skip-walls": True}
+                "skip-coverage-dependence": True, "skip-electrochemistry": True,
+                "skip-flow-devices": not self.enable_flow_devices,
+                "skip-walls": not self.enable_walls,
+                "skip-connector-composition-dependence": not self.enable_connector_composition_dependence,
+                "skip-connector-pressure-composition-dependence": not self.enable_connector_pressure_composition_dependence}
+            # ReactorNet::setDerivativeSettings only reaches bulk reactors on
+            # this Cantera build, and reactors hold internal clones of their
+            # phases, so surface kinetics never receive the skips above; a
+            # coverage-dependent surface mechanism then aborts the
+            # preconditioned Jacobian. Set the internal interface-kinetics
+            # clones directly through each ReactorSurface.
+            for reac in getattr(self.net, "reactors", []):
+                for rsurf in reac.surfaces:
+                    try:
+                        rsurf.phase.derivative_settings = {
+                            "skip-coverage-dependence": True,
+                            "skip-electrochemistry": True}
+                    except Exception as e:
+                        self.vprint(f"surface derivative settings not applied: {e}")
         self.net.initialize()
 
     def get_numerical_stats(self):
@@ -645,7 +727,10 @@ class ModelBase(object):
         self.thermo_data.update({"thermo": {"model": self.model.split("/")[-1], "moles": self.moles, "gas_reactions": gas1.n_reactions,
             "gas_species": gas1.n_species, "fuel": self.fuel, "air": self.air,
             "phi": self.phi, "T0": gas1.T, "P0": gas1.P, "V0": combustor.volume,
-            "skip_falloff":not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody
+            "skip_falloff":not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody,
+            "skip_flow_devices": not self.enable_flow_devices, "skip_walls": not self.enable_walls,
+            "skip_connector_composition_dependence": not self.enable_connector_composition_dependence,
+            "skip_connector_pressure_composition_dependence": not self.enable_connector_pressure_composition_dependence
             }})
         # Add surface data if it exists
         if self.surface:
@@ -667,7 +752,7 @@ class ModelBase(object):
         # the simulation only contains one reactor
         self.net = ct.ReactorNet([combustor, exhaust])
         self.net.max_time_step = self.max_time_step
-        self.net.max_steps = self.max_steps
+        self.net.max_steps = int(self.max_steps)
         # apply numerical options
         self.apply_numerical_options()
         # add total number of variables
@@ -714,18 +799,37 @@ class ModelBase(object):
             fuels = [f.split(":")[0].strip() for f in self.fuel.split(",")]
             surfaces = [s.split(":")[0].strip() for s in self.surface.split(",")]
             comb_contents = fuels + products
+            exhaust_gas_contents = fuels + products
             exhaust_contents = fuels + products + surfaces
             combust_idxs = [combustor.component_index(f) for f in comb_contents]
-            exhaust_idxs = [exhaust.component_index(f) for f in exhaust_contents]
+            exhaust_idxs = [exhaust.component_index(f) for f in exhaust_gas_contents]
+            # NOTE: as of this Cantera build, a ReactorSurface attached to a
+            # reactor is no longer part of the reactor's own state vector
+            # (exhaust.n_vars / exhaust.component_index / exhaust.get_state
+            # only cover the gas phase). The surface coverage species now
+            # live on the ReactorSurface object itself (rsurf.n_vars /
+            # .component_index / .get_state), even though ct.ReactorNet
+            # still concatenates gas state followed by surface state
+            # internally. So surface species must be looked up on rsurf,
+            # not on exhaust.
+            if self.surface:
+                exhaust_surf_idxs = [rsurf.component_index(f) for f in surfaces]
+            else:
+                exhaust_surf_idxs = []
+            surf_obj = rsurf if self.surface else None
             time = []
             comb_array = np.empty((len(combust_idxs), 0), dtype=float, order='C')
-            exhaust_array = np.empty((len(exhaust_idxs), 0), dtype=float, order='C')
-            def append_row(r, idxs, arr):
+            exhaust_array = np.empty((len(exhaust_idxs) + len(exhaust_surf_idxs), 0), dtype=float, order='C')
+            def append_row(r, idxs, arr, surf=None, surf_idxs=None):
                 state = r.get_state()
-                keep = np.transpose(np.array([[state[i] for i in idxs ]]))
+                vals = [state[i] for i in idxs]
+                if surf is not None and surf_idxs:
+                    surf_state = surf.get_state()
+                    vals += [surf_state[i] for i in surf_idxs]
+                keep = np.transpose(np.array([vals]))
                 return np.append(arr, keep, 1)
             comb_array = append_row(combustor, combust_idxs, comb_array)
-            exhaust_array = append_row(exhaust, exhaust_idxs, exhaust_array)
+            exhaust_array = append_row(exhaust, exhaust_idxs, exhaust_array, surf_obj, exhaust_surf_idxs)
             time.append(self.net.time)
             while (self.sstime > self.net.time):
                 for i in range(self.record_steps):
@@ -734,7 +838,7 @@ class ModelBase(object):
                         break
                 # create plot data
                 comb_array = append_row(combustor, combust_idxs, comb_array)
-                exhaust_array = append_row(exhaust, exhaust_idxs, exhaust_array)
+                exhaust_array = append_row(exhaust, exhaust_idxs, exhaust_array, surf_obj, exhaust_surf_idxs)
                 time.append(self.net.time)
             # plot cax
             fig, cax = plt.subplots(1, 1)
@@ -810,13 +914,20 @@ class ModelBase(object):
                 warnings.simplefilter("ignore")
                 surf = ct.Interface(self.model, self.sphase, [gas])
             surf.TPX = gas.T, gas.P, self.surface
+            if self.inert_surface:
+                # Zero every surface reaction rate while keeping the coverage
+                # equations. This is the control for attributing the surface's
+                # effect on performance: it holds the number of equations fixed
+                # and removes only their chemistry, so any difference against
+                # the reacting case cannot be a dimension effect.
+                surf.set_multiplier(0.0)
             rsurf = ct.ReactorSurface(surf, r, A=area)
             self.thermo_data["thermo"].update({"surface":self.surface,
                 "surface_species":surf.n_species, "surface_reactions":surf.n_reactions,
-                "surf_area":rsurf.area,})
+                "surf_area":rsurf.area, "inert_surface":bool(self.inert_surface),})
         self.net = ct.ReactorNet([r])
         self.net.max_time_step = self.max_time_step
-        self.net.max_steps = self.max_steps
+        self.net.max_steps = int(self.max_steps)
         self.apply_numerical_options()
         # get connection if analysis
         if self.runtype == "analysis":
@@ -844,16 +955,32 @@ class ModelBase(object):
             fuels = [f.split(":")[0].strip() for f in self.fuel.split(",")]
             surfaces = [s.split(":")[0].strip() for s in self.surface.split(",")]
             comb_contents = fuels + products
+            combust_idxs = [r.component_index(f) for f in comb_contents]
+            # NOTE: as of this Cantera build, a ReactorSurface attached to a
+            # reactor is no longer part of the reactor's own state vector
+            # (r.n_vars / r.component_index / r.get_state only cover the gas
+            # phase). The surface coverage species now live on the
+            # ReactorSurface object itself (rsurf.n_vars / .component_index /
+            # .get_state), even though ct.ReactorNet still concatenates gas
+            # state followed by surface state internally. So surface species
+            # must be looked up on rsurf, not on r.
             if self.surface:
                 comb_contents += surfaces
-            combust_idxs = [r.component_index(f) for f in comb_contents]
+                surf_idxs = [rsurf.component_index(f) for f in surfaces]
+            else:
+                surf_idxs = []
+            surf_obj = rsurf if self.surface else None
             time = []
-            comb_array = np.empty((len(combust_idxs), 0), dtype=float, order='C')
-            def append_row(r, idxs, arr):
+            comb_array = np.empty((len(comb_contents), 0), dtype=float, order='C')
+            def append_row(r, idxs, arr, surf=None, surf_idxs=None):
                 state = r.get_state()
-                keep = np.transpose(np.array([[state[i] for i in idxs ]]))
+                vals = [state[i] for i in idxs]
+                if surf is not None and surf_idxs:
+                    surf_state = surf.get_state()
+                    vals += [surf_state[i] for i in surf_idxs]
+                keep = np.transpose(np.array([vals]))
                 return np.append(arr, keep, 1)
-            comb_array = append_row(r, combust_idxs, comb_array)
+            comb_array = append_row(r, combust_idxs, comb_array, surf_obj, surf_idxs)
             time.append(self.net.time)
             while (self.sstime > self.net.time):
                 for i in range(self.record_steps):
@@ -861,7 +988,7 @@ class ModelBase(object):
                     if self.sstime < self.net.time:
                         break
                 # create plot data
-                comb_array = append_row(r, combust_idxs, comb_array)
+                comb_array = append_row(r, combust_idxs, comb_array, surf_obj, surf_idxs)
                 time.append(self.net.time)
             # now plot data
             fig, cax = plt.subplots(1, 1)
@@ -927,7 +1054,7 @@ class ModelBase(object):
         # create network
         self.net = ct.ReactorNet([r])
         self.net.max_time_step = self.max_time_step
-        self.net.max_steps = self.max_steps
+        self.net.max_steps = int(self.max_steps)
         self.apply_numerical_options()
         # get connection if analysis
         if self.runtype == "analysis":
@@ -956,16 +1083,32 @@ class ModelBase(object):
             fuels = [f.split(":")[0].strip() for f in self.fuel.split(",")]
             surfaces = [s.split(":")[0].strip() for s in self.surface.split(",")]
             comb_contents = fuels + products
+            combust_idxs = [r.component_index(f) for f in comb_contents]
+            # NOTE: as of this Cantera build, a ReactorSurface attached to a
+            # reactor is no longer part of the reactor's own state vector
+            # (r.n_vars / r.component_index / r.get_state only cover the gas
+            # phase). The surface coverage species now live on the
+            # ReactorSurface object itself (rsurf.n_vars / .component_index /
+            # .get_state), even though ct.ReactorNet still concatenates gas
+            # state followed by surface state internally. So surface species
+            # must be looked up on rsurf, not on r.
             if self.surface:
                 comb_contents += surfaces
-            combust_idxs = [r.component_index(f) for f in comb_contents]
+                surf_idxs = [rsurf.component_index(f) for f in surfaces]
+            else:
+                surf_idxs = []
+            surf_obj = rsurf if self.surface else None
             time = []
-            comb_array = np.empty((len(combust_idxs), 0), dtype=float, order='C')
-            def append_row(r, idxs, arr):
+            comb_array = np.empty((len(comb_contents), 0), dtype=float, order='C')
+            def append_row(r, idxs, arr, surf=None, surf_idxs=None):
                 state = r.get_state()
-                keep = np.transpose(np.array([[state[i] for i in idxs ]]))
+                vals = [state[i] for i in idxs]
+                if surf is not None and surf_idxs:
+                    surf_state = surf.get_state()
+                    vals += [surf_state[i] for i in surf_idxs]
+                keep = np.transpose(np.array([vals]))
                 return np.append(arr, keep, 1)
-            comb_array = append_row(r, combust_idxs, comb_array)
+            comb_array = append_row(r, combust_idxs, comb_array, surf_obj, surf_idxs)
             time.append(self.net.time)
             while (self.sstime > self.net.time):
                 for i in range(self.record_steps):
@@ -973,7 +1116,7 @@ class ModelBase(object):
                     if self.sstime < self.net.time:
                         break
                 # create plot data
-                comb_array = append_row(r, combust_idxs, comb_array)
+                comb_array = append_row(r, combust_idxs, comb_array, surf_obj, surf_idxs)
                 time.append(self.net.time)
             # now plot data
             fig, cax = plt.subplots(1, 1)
@@ -991,6 +1134,588 @@ class ModelBase(object):
             if self.database is None:
                 raise Exception("No database file for analysis run.")
             # run all steps
+            if self.runsteps != 0:
+                for i in range(1, self.runsteps + 1, 1):
+                    self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+            else:
+                while (self.sstime > self.net.time):
+                    for i in range(1, self.record_steps + 1, 1):
+                        self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+        else:
+            raise Exception("Invalid runtype specified.")
+
+    @problem
+    def cvi_batch_reactor(self, *args, **kwargs):
+        """ Constant-pressure batch reactor at chemical-vapor-infiltration
+            conditions: a pure pyrolysis charge (self.fuel, no oxidizer) over
+            a carbon-deposition surface that grows a bulk phase. Intended
+            pairing is EthylenePyrolysis + CarbonDeposition (surface area
+            A/V = 100 1/m). CVI reactors are externally heated, so pass
+            energy="off" for the literature-standard isothermal idealization;
+            the default energy="on" retains the energy equation. Surfaces
+            with a bulk phase (self.bphase) are constructed with both
+            adjacent phases so deposition reactions are retained.
+        """
+        # import the gas model and set the initial conditions; pyrolysis
+        # feed, so composition comes from fuel alone (no equivalence ratio)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gas = ct.Solution(self.model, self.gphase)
+        gas.TPX = self.options.get("T"), self.options.get("P"), self.fuel
+        # create a new constant-pressure reactor
+        r = ct.IdealGasConstPressureMoleReactor(gas) if self.moles else ct.IdealGasConstPressureReactor(gas)
+        r.volume = 1
+        r.energy_enabled = self.energy == "on"
+        # Setup thermo data dictionary
+        self.thermo_data.update({"thermo": {"model": self.model.split("/")[-1], "moles": self.moles, "gas_reactions": gas.n_reactions,
+            "gas_species": gas.n_species, "fuel": self.fuel, "air": "",
+            "phi": "", "T0": gas.T, "P0": gas.P, "V0": r.volume,
+            "energy": self.energy,
+            "skip_falloff": not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody
+            }})
+        # Add surface if it exists
+        bulk = None
+        if self.surface:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                if self.bphase:
+                    bulk = ct.Solution(self.model, self.bphase)
+                    surf = ct.Interface(self.model, self.sphase, [gas, bulk])
+                else:
+                    surf = ct.Interface(self.model, self.sphase, [gas])
+            surf.TPX = gas.T, gas.P, self.surface
+            rsurf = ct.ReactorSurface(surf, r, A=100.0 * r.volume)
+            self.thermo_data["thermo"].update({"surface": self.surface,
+                "surface_species": surf.n_species, "surface_reactions": surf.n_reactions,
+                "surf_area": rsurf.area, "bulk_phase": self.bphase or ""})
+        # create network
+        self.net = ct.ReactorNet([r])
+        self.net.max_time_step = self.max_time_step
+        self.net.max_steps = int(self.max_steps)
+        self.apply_numerical_options()
+        # get connection if analysis
+        if self.runtype == "analysis":
+            stats = self.add_numerical_stats()
+            stats_keys = ["id",] + self.get_stats_keys()
+            sid = 0
+        # advance the simulation
+        if self.runtype == "steady":
+            self.net.advance_to_steady_state(atol=1e-6)
+        elif self.runtype == "performance":
+            if self.runsteps != 0:
+                for i in range(self.runsteps):
+                    self.net.step()
+            else:
+                self.net.advance(self.sstime)
+        elif self.runtype == "plot":
+            # gas species to track: fuel + key pyrolysis/deposition markers
+            fuels = [f.split(":")[0].strip() for f in self.fuel.split(",")]
+            markers = [s for s in ["H2", "C2H2", "C4H6", "C6H6", "A2", "A4"]
+                       if s in gas.species_names and s not in fuels]
+            contents = fuels + markers
+            gas_idxs = [r.component_index(f) for f in contents]
+            # surface coverages live on the ReactorSurface component; the
+            # deposition rate must come from the reactor-internal clones,
+            # which are the objects the integrator actually updates
+            if self.surface:
+                surfaces = [s.split(":")[0].strip() for s in self.surface.split(",")]
+                surf_idxs = [rsurf.component_index(s) for s in surfaces]
+                contents += surfaces
+                if bulk is not None:
+                    bulk_clone = rsurf.phase.adjacent[self.bphase]
+            time = [self.net.time]
+            history = np.empty((len(contents), 0), dtype=float, order='C')
+            deposit = [0.0]  # kmol C(B) accumulated, trapezoidal in time
+            def dep_rate():
+                if self.surface and bulk is not None:
+                    return rsurf.phase.get_net_production_rates(bulk_clone)[0] * rsurf.area
+                return 0.0
+            def append_row(arr):
+                vals = [r.get_state()[i] for i in gas_idxs]
+                if self.surface:
+                    surf_state = rsurf.get_state()
+                    vals += [surf_state[i] for i in surf_idxs]
+                return np.append(arr, np.transpose(np.array([vals])), 1)
+            history = append_row(history)
+            last_rate = dep_rate()
+            while (self.sstime > self.net.time):
+                for i in range(self.record_steps):
+                    self.net.step()
+                    if self.sstime < self.net.time:
+                        break
+                rate = dep_rate()
+                deposit.append(deposit[-1] + 0.5 * (rate + last_rate) * (self.net.time - time[-1]))
+                last_rate = rate
+                history = append_row(history)
+                time.append(self.net.time)
+            fig, (cax, dax) = plt.subplots(2, 1, sharex=True, figsize=(6, 7))
+            cax.ticklabel_format(axis='both', style='sci', scilimits=(0, 0))
+            for i, name in enumerate(contents):
+                cax.plot(time, history[i, :], label=name)
+            cax.set_ylabel("Amounts $[kmol]$ / coverages")
+            cax.legend(ncol=2, fontsize=8)
+            dax.plot(time, deposit, color="k")
+            dax.set_xlabel("Time $[s]$")
+            dax.set_ylabel("Deposited carbon $[kmol]$")
+            plt.tight_layout()
+            plt.savefig(os.path.join(self.fig_dir, f"{self.curr_name}.pdf"))
+            plt.close(fig)
+        elif self.runtype == "analysis":
+            if self.database is None:
+                raise Exception("No database file for analysis run.")
+            if self.runsteps != 0:
+                for i in range(1, self.runsteps + 1, 1):
+                    self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+            else:
+                while (self.sstime > self.net.time):
+                    for i in range(1, self.record_steps + 1, 1):
+                        self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+        else:
+            raise Exception("Invalid runtype specified.")
+
+    @problem
+    def cracker_combustor(self, *args, **kwargs):
+        """ Ammonia-energy reactor network: an isothermal Ni-catalyst NH3
+            cracker (const-V mole reactor + NickelCracker surface) feeding an
+            adiabatic NH3/H2 combustor (const-P mole reactor) with a separate
+            stoichiometric air feed. The surface chemistry (N(s)/H(s) site
+            blocking) sets the cracked-blend composition that controls the
+            downstream combustion state and NO/N2O emissions. Pair with
+            AmmoniaC3 / AmmoniaC3Full + NickelCracker.
+
+            Design notes: the cracker is externally heated (energy_enabled
+            False, T = self.T); the combustor keeps the energy equation and
+            is initialized with hot air (1500 K) so the arriving blend
+            ignites. Air mdot is conversion-invariant (NH3 + 0.75 O2
+            regardless of cracking extent) and scales with 1/phi. One gas
+            Solution is reused for every reactor/reservoir (they clone their
+            contents on this Cantera build), which matters for the 5,044-
+            species AmmoniaC3Full where each Solution build takes minutes.
+            The combustor has two outlet PressureControllers, one per inflow
+            primary, so total outflow tracks total inflow.
+        """
+        T_FEED, T_AIR, T_IGN = 800.0, 700.0, 1500.0
+        V_CRACK, V_COMB, A_CAT = 1.0e-5, 4.0e-5, 2.5
+        MDOT_NH3 = 2.0e-5  # kg/s -> ~80 ms cracker residence at 900 K
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gas = ct.Solution(self.model, self.gphase)
+        # stoichiometric air-to-NH3 mass ratio from mechanism MWs (phi scales)
+        mw = {s: float(gas.molecular_weights[gas.species_index(s)]) for s in ("NH3", "O2", "N2")}
+        mdot_air = 0.75 * (mw["O2"] + 3.76 * mw["N2"]) / mw["NH3"] * MDOT_NH3 / self.phi
+        # NH3 feed reservoir and isothermal cracker with the Ni surface
+        gas.TPX = T_FEED, self.options.get("P"), self.fuel
+        inlet = ct.Reservoir(gas)
+        gas.TP = self.options.get("T"), self.options.get("P")
+        cracker = ct.IdealGasMoleReactor(gas) if self.moles else ct.IdealGasReactor(gas)
+        cracker.volume = V_CRACK
+        cracker.energy_enabled = False
+        self.thermo_data.update({"thermo": {"model": self.model.split("/")[-1], "moles": self.moles,
+            "gas_reactions": gas.n_reactions, "gas_species": gas.n_species,
+            "fuel": self.fuel, "air": self.air, "phi": self.phi,
+            "T0": gas.T, "P0": gas.P, "V0": cracker.volume,
+            "T_feed": T_FEED, "T_air": T_AIR, "T_ignition": T_IGN,
+            "mdot_fuel": MDOT_NH3, "mdot_air": mdot_air,
+            "skip_falloff": not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody
+            }})
+        if self.surface:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                surf = ct.Interface(self.model, self.sphase, [gas])
+            surf.TPX = gas.T, gas.P, self.surface
+            rsurf = ct.ReactorSurface(surf, cracker, A=A_CAT)
+            self.thermo_data["thermo"].update({"surface": self.surface,
+                "surface_species": surf.n_species, "surface_reactions": surf.n_reactions,
+                "surf_area": rsurf.area})
+        # combustor initialized as hot air; exhaust reservoir; air-feed reservoir
+        gas.TPX = T_IGN, self.options.get("P"), self.air
+        combustor = ct.IdealGasConstPressureMoleReactor(gas) if self.moles else ct.IdealGasConstPressureReactor(gas)
+        combustor.volume = V_COMB
+        exhaust = ct.Reservoir(gas)
+        gas.TPX = T_AIR, self.options.get("P"), self.air
+        air_res = ct.Reservoir(gas)
+        # flow devices: fuel MFC -> cracker -> PC -> combustor <- air MFC;
+        # one outlet PC per inflow primary
+        mfc_fuel = ct.MassFlowController(inlet, cracker, mdot=MDOT_NH3)
+        pc_crack = ct.PressureController(cracker, combustor, primary=mfc_fuel, K=1e-6)
+        mfc_air = ct.MassFlowController(air_res, combustor, mdot=mdot_air)
+        # K=1e-6 on every PressureController: with the default K the
+        # preconditioned network suffers nonlinear-convergence failures
+        # (the K*(P1-P2) coupling is skipped in the approximate Jacobian)
+        pc_out1 = ct.PressureController(combustor, exhaust, primary=pc_crack, K=1e-6)
+        pc_out2 = ct.PressureController(combustor, exhaust, primary=mfc_air, K=1e-6)
+        # create network
+        self.net = ct.ReactorNet([cracker, combustor])
+        self.net.max_time_step = self.max_time_step
+        self.net.max_steps = int(self.max_steps)
+        self.apply_numerical_options()
+        self.thermo_data["thermo"].update({"n_vars": self.net.n_vars})
+        # get connection if analysis
+        if self.runtype == "analysis":
+            stats = self.add_numerical_stats()
+            stats_keys = ["id",] + self.get_stats_keys()
+            sid = 0
+        # advance the simulation
+        if self.runtype == "steady":
+            self.net.advance_to_steady_state(atol=1e-6)
+        elif self.runtype == "performance":
+            if self.runsteps != 0:
+                for i in range(self.runsteps):
+                    self.net.step()
+            else:
+                self.net.advance(self.sstime)
+        elif self.runtype == "plot":
+            # cracked fraction from cracker mole fractions (pure-NH3 feed CSTR)
+            def conversion():
+                x = cracker.phase["NH3"].X[0]
+                return (1.0 - x) / (1.0 + x)
+            def sample():
+                row = [conversion(), combustor.T,
+                       combustor.phase["NO"].X[0] * 1e6,
+                       combustor.phase["N2O"].X[0] * 1e6]
+                if self.surface:
+                    row += [rsurf.phase["N(S)"].coverages[0],
+                            rsurf.phase["H(S)"].coverages[0],
+                            rsurf.phase["NI(S)"].coverages[0]]
+                return row
+            time, rows = [self.net.time], [sample()]
+            while (self.sstime > self.net.time):
+                for i in range(self.record_steps):
+                    self.net.step()
+                    if self.sstime < self.net.time:
+                        break
+                time.append(self.net.time)
+                rows.append(sample())
+            data = np.array(rows).T
+            fig, (cax, dax) = plt.subplots(2, 1, sharex=True, figsize=(6, 7))
+            cax.plot(time, data[0], label="NH3 conversion")
+            if self.surface:
+                for i, lbl in enumerate(["N(S)", "H(S)", "NI(S)"]):
+                    cax.plot(time, data[4 + i], "--", label=f"$\\theta$ {lbl}")
+            cax.set_ylabel("Cracker conversion / coverages")
+            cax.legend(fontsize=8)
+            dax.plot(time, data[1], "k", label="T combustor [K]")
+            dax.set_xlabel("Time $[s]$")
+            dax.set_ylabel("Combustor T $[K]$")
+            eax = dax.twinx()
+            eax.plot(time, data[2], "r", label="NO [ppm]")
+            eax.plot(time, data[3], "r:", label="N2O [ppm]")
+            eax.set_ylabel("NO, N2O $[ppm]$", color="r")
+            h1, l1 = dax.get_legend_handles_labels()
+            h2, l2 = eax.get_legend_handles_labels()
+            dax.legend(h1 + h2, l1 + l2, fontsize=8, loc="center right")
+            plt.tight_layout()
+            plt.savefig(os.path.join(self.fig_dir, f"{self.curr_name}.pdf"))
+            plt.close(fig)
+        elif self.runtype == "analysis":
+            if self.database is None:
+                raise Exception("No database file for analysis run.")
+            if self.runsteps != 0:
+                for i in range(1, self.runsteps + 1, 1):
+                    self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+            else:
+                while (self.sstime > self.net.time):
+                    for i in range(1, self.record_steps + 1, 1):
+                        self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+        else:
+            raise Exception("Invalid runtype specified.")
+
+    @problem
+    def catalytic_batch_reactor(self, *args, **kwargs):
+        """ Constant-pressure closed batch reactor for catalyst-dominated
+            ignition studies where the surface -- not the gas phase --
+            carries most or all of the reacting chemistry (e.g. mechanisms
+            with few/no homogeneous gas-phase reactions, such as
+            PtExhaustEdge's 0-reaction gas phase). Reactor volume and
+            catalyst area are both configurable via kwargs (unlike
+            well_stirred_reactor's fixed V=1/A=2.0, which assumes a
+            homogeneous-combustion-dominated regime) so the
+            surface-to-volume ratio can be tuned to the mechanism's own
+            turnover rate; a mismatched ratio can mean the difference
+            between light-off in seconds and no light-off at all.
+
+            kwargs: volume (m^3, default 2.0e-5), area (m^2, default 2.5).
+        """
+        V = kwargs.get("volume", 2.0e-5)
+        A = kwargs.get("area", 2.5)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gas = ct.Solution(self.model, self.gphase)
+        gas.TP = self.options.get("T"), self.options.get("P")
+        gas.set_equivalence_ratio(self.phi, self.fuel, self.air)
+        r = ct.IdealGasConstPressureMoleReactor(gas) if self.moles else ct.IdealGasConstPressureReactor(gas)
+        r.volume = V
+        self.thermo_data.update({"thermo": {"model": self.model.split("/")[-1], "moles": self.moles, "gas_reactions": gas.n_reactions,
+            "gas_species": gas.n_species, "fuel": self.fuel, "air": self.air,
+            "phi": self.phi, "T0": gas.T, "P0": gas.P, "V0": r.volume,
+            "skip_falloff": not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody
+            }})
+        if self.surface:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                surf = ct.Interface(self.model, self.sphase, [gas])
+            surf.TPX = gas.T, gas.P, self.surface
+            rsurf = ct.ReactorSurface(surf, r, A=A)
+            self.thermo_data["thermo"].update({"surface": self.surface,
+                "surface_species": surf.n_species, "surface_reactions": surf.n_reactions,
+                "surf_area": rsurf.area})
+        # create network
+        self.net = ct.ReactorNet([r])
+        self.net.max_time_step = self.max_time_step
+        self.net.max_steps = int(self.max_steps)
+        self.apply_numerical_options()
+        # get connection if analysis
+        if self.runtype == "analysis":
+            stats = self.add_numerical_stats()
+            stats_keys = ["id",] + self.get_stats_keys()
+            sid = 0
+        # advance the simulation
+        if self.runtype == "steady":
+            self.net.advance_to_steady_state(atol=1e-6)
+        elif self.runtype == "performance":
+            if self.runsteps != 0:
+                for i in range(self.runsteps):
+                    self.net.step()
+            else:
+                self.net.advance(self.sstime)
+        elif self.runtype == "plot":
+            fuel_name = self.fuel.split(":")[0].strip()
+            products = [p for p in ["CO2(2)", "H2O(3)", "CO(5)", "CO2", "H2O", "CO"] if p in gas.species_names]
+            species = [fuel_name] + products
+            time, rows = [self.net.time], [[r.T] + [r.phase[s].X[0] for s in species]]
+            while (self.sstime > self.net.time):
+                for i in range(self.record_steps):
+                    self.net.step()
+                    if self.sstime < self.net.time:
+                        break
+                time.append(self.net.time)
+                rows.append([r.T] + [r.phase[s].X[0] for s in species])
+            data = np.array(rows).T
+            fig, (tax, cax) = plt.subplots(2, 1, sharex=True, figsize=(6, 7))
+            tax.plot(time, data[0], "k")
+            tax.set_ylabel("Reactor T $[K]$")
+            for i, name in enumerate(species):
+                cax.plot(time, data[i + 1], label=name)
+            cax.set_xlabel("Time $[s]$")
+            cax.set_ylabel("Mole fraction")
+            cax.legend(fontsize=8)
+            plt.tight_layout()
+            plt.savefig(os.path.join(self.fig_dir, f"{self.curr_name}.pdf"))
+            plt.close(fig)
+        elif self.runtype == "analysis":
+            if self.database is None:
+                raise Exception("No database file for analysis run.")
+            if self.runsteps != 0:
+                for i in range(1, self.runsteps + 1, 1):
+                    self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+            else:
+                while (self.sstime > self.net.time):
+                    for i in range(1, self.record_steps + 1, 1):
+                        self.net.step()
+                    sid += i
+                    stats = self.add_numerical_stats(stats, sid)
+                add_analysis_stats(self.curr_name, stats, stats_keys, self.database)
+        else:
+            raise Exception("Invalid runtype specified.")
+
+    @problem
+    def egr_catalytic_chain(self, *args, **kwargs):
+        """ N-stage catalytic reactor chain with exhaust-gas recirculation
+            (EGR) and optional per-stage heat loss to an ambient/coolant
+            reservoir. The last stage's exhaust partially recycles back to
+            the first stage's inlet via a plain Reactor->Reactor flow
+            device, forming the network's first CYCLIC flow topology (every
+            other network problem in this module -- network_combustor_exhaust,
+            network_afterburner, n_reactors, cracker_combustor -- is
+            feed-forward). Each stage also carries its own ct.Wall to a
+            shared ambient Reservoir (skip-walls / WallBase::addHeatRateJacobian
+            is wired into apply_numerical_options's derivative_settings but,
+            before this problem, no method in this module ever constructed a
+            ct.Wall).
+
+            Designed and tuned around Hydrogen + PlatinumMedium (the
+            embedded 'surface-large' phase used by PlatinumLarge is
+            non-catalytic for hydrogen-10-28.yaml -- verified: 2 reactions,
+            none touching a gas species -- so PlatinumLarge must NOT be used
+            here; PlatinumSmall is the most complete option (14 reactions,
+            11 touching gas species) but was not the surface this problem's
+            tuning was validated against). Also usable, with wall_u=0 and
+            rescaled mdot_fresh/a_cat, for a PtExhaustEdge + PlatinumEdge
+            adiabatic fixed-point demonstration -- do not attempt walls with
+            that mechanism: even 6x weaker cooling than the H2/Pt nominal
+            tuning fully quenched it (the reactor's thermal time constant is
+            far shorter than that mechanism's ~10 s catalytic ignition
+            induction delay).
+
+            kwargs: n_stages (default self.nrs), egr_ratio (0-1, fraction of
+            stage-1's total inlet flow that is recycled exhaust, default
+            0.20), wall_u (W/m^2/K, default 30.0; set 0 for an adiabatic
+            chain), wall_a (m^2 per stage, default 10.0), t_ambient (K,
+            default 500.0), mdot_fresh (kg/s, default 4.0), v_stage (m^3,
+            default 2.0e-5), a_cat (m^2 per stage, default 2.5),
+            cold_downstream (bool, default False).
+
+            cold_downstream: by default every stage is initialized with the
+            same fresh fuel/air charge, which is fine when ignition delay is
+            comparable to or longer than the per-stage residence time (the
+            flow genuinely couples stages together before any of them
+            ignites alone -- true for the H2/Pt case this problem was
+            originally tuned against). For a mechanism whose gas-phase
+            ignition delay is much SHORTER than the residence time, that
+            initialization is a modeling artifact: every stage autoignites
+            its own pre-loaded charge independently, and the flow network
+            never gets a chance to matter -- N stages becomes physically
+            equivalent to 1. Set cold_downstream=True to initialize only
+            stage 1 with the fresh mixture; stages 2..N start unreactive
+            (self.air at t_ambient, no fuel), matching the same convention
+            n_reactors already uses ("reactors 2..n initialized to 300 K
+            air"). Downstream stages then only heat up and react once
+            genuinely reached by flow from upstream -- a real light-off
+            front propagating through the chain over multiple residence
+            times, rather than N independent flash-ignitions.
+        """
+        n_stages = int(kwargs.get("n_stages", self.nrs))
+        egr_ratio = kwargs.get("egr_ratio", 0.20)
+        wall_u = kwargs.get("wall_u", 30.0)
+        wall_a = kwargs.get("wall_a", 10.0)
+        t_ambient = kwargs.get("t_ambient", 500.0)
+        mdot_fresh = kwargs.get("mdot_fresh", 4.0)
+        v_stage = kwargs.get("v_stage", 2.0e-5)
+        a_cat = kwargs.get("a_cat", 2.5)
+        cold_downstream = kwargs.get("cold_downstream", False)
+        mdot_recycle = egr_ratio * mdot_fresh / (1.0 - egr_ratio) if (n_stages > 1 and egr_ratio > 0.0) else 0.0
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gas = ct.Solution(self.model, self.gphase)
+        gas.TP = self.options.get("T"), self.options.get("P")
+        gas.set_equivalence_ratio(self.phi, self.fuel, self.air)
+        fresh_res = ct.Reservoir(gas)
+        self.thermo_data.update({"thermo": {"model": self.model.split("/")[-1], "moles": self.moles,
+            "gas_reactions": gas.n_reactions, "gas_species": gas.n_species,
+            "fuel": self.fuel, "air": self.air, "phi": self.phi,
+            "T0": gas.T, "P0": gas.P, "V0": v_stage,
+            "n_stages": n_stages, "egr_ratio": egr_ratio, "mdot_fresh": mdot_fresh,
+            "mdot_recycle": mdot_recycle, "wall_u": wall_u, "wall_a": wall_a,
+            "skip_falloff": not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody
+            }})
+        # build all stages (and their surfaces) before wiring any flow devices
+        stages, rsurfs = [], []
+        for i in range(n_stages):
+            if cold_downstream and i > 0:
+                gas.TPX = t_ambient, self.options.get("P"), self.air
+            else:
+                gas.TP = self.options.get("T"), self.options.get("P")
+                gas.set_equivalence_ratio(self.phi, self.fuel, self.air)
+            stage = ct.IdealGasConstPressureMoleReactor(gas) if self.moles else ct.IdealGasConstPressureReactor(gas)
+            stage.volume = v_stage
+            stages.append(stage)
+            if self.surface:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    surf = ct.Interface(self.model, self.sphase, [gas])
+                surf.TPX = gas.T, gas.P, self.surface
+                rsurfs.append(ct.ReactorSurface(surf, stage, A=a_cat))
+        if self.surface:
+            self.thermo_data["thermo"].update({"surface": self.surface,
+                "surface_species": rsurfs[0].phase.n_species,
+                "surface_reactions": rsurfs[0].phase.n_reactions,
+                "surf_area": a_cat})
+        exhaust = ct.Reservoir(gas)
+        # optional per-stage heat loss to a shared ambient/coolant reservoir
+        if wall_u > 0 and wall_a > 0:
+            gas.TPX = t_ambient, self.options.get("P"), self.air
+            ambient = ct.Reservoir(gas)
+            for stage in stages:
+                ct.Wall(stage, ambient, U=wall_u, A=wall_a)
+        # flow wiring: two parallel lineages (fresh-derived, recycle-derived)
+        # chained stage-to-stage as PressureController primaries, mirroring
+        # cracker_combustor's validated 'one outlet device per inflow
+        # primary' pattern; K=1e-6 throughout for preconditioner robustness
+        mfc_fresh = ct.MassFlowController(fresh_res, stages[0], mdot=mdot_fresh)
+        mfc_recycle = ct.MassFlowController(stages[-1], stages[0], mdot=mdot_recycle) if mdot_recycle > 0 else None
+        primary_a, primary_b = mfc_fresh, mfc_recycle
+        for i in range(n_stages - 1):
+            primary_a = ct.PressureController(stages[i], stages[i + 1], primary=primary_a, K=1e-6)
+            if primary_b is not None:
+                primary_b = ct.PressureController(stages[i], stages[i + 1], primary=primary_b, K=1e-6)
+        ct.PressureController(stages[-1], exhaust, primary=primary_a, K=1e-6)
+        # create network
+        self.net = ct.ReactorNet(stages)
+        self.net.max_time_step = self.max_time_step
+        self.net.max_steps = int(self.max_steps)
+        self.apply_numerical_options()
+        self.thermo_data["thermo"].update({"n_vars": self.net.n_vars})
+        # get connection if analysis
+        if self.runtype == "analysis":
+            stats = self.add_numerical_stats()
+            stats_keys = ["id",] + self.get_stats_keys()
+            sid = 0
+        # advance the simulation
+        if self.runtype == "steady":
+            self.net.advance_to_steady_state(atol=1e-6)
+        elif self.runtype == "performance":
+            if self.runsteps != 0:
+                for i in range(self.runsteps):
+                    self.net.step()
+            else:
+                self.net.advance(self.sstime)
+        elif self.runtype == "plot":
+            fuel_name = self.fuel.split(":")[0].strip()
+            def sample():
+                row = []
+                for stage in stages:
+                    row += [stage.T, stage.phase[fuel_name].X[0]]
+                return row
+            time, rows = [self.net.time], [sample()]
+            while (self.sstime > self.net.time):
+                for i in range(self.record_steps):
+                    self.net.step()
+                    if self.sstime < self.net.time:
+                        break
+                time.append(self.net.time)
+                rows.append(sample())
+            data = np.array(rows).T
+            fig, (tax, cax) = plt.subplots(2, 1, sharex=True, figsize=(6, 7))
+            for i in range(n_stages):
+                tax.plot(time, data[2 * i], label=f"stage {i + 1}")
+            tax.set_ylabel("Stage T $[K]$")
+            tax.legend(fontsize=8, ncol=min(n_stages, 4))
+            for i in range(n_stages):
+                cax.plot(time, data[2 * i + 1], label=f"stage {i + 1}")
+            cax.set_xlabel("Time $[s]$")
+            cax.set_ylabel(f"{fuel_name} mole fraction")
+            cax.legend(fontsize=8, ncol=min(n_stages, 4))
+            # ignition is typically many orders of magnitude faster than the
+            # requested endtime; symlog keeps the fast transient visible
+            # instead of compressing it into a single vertical line at t=0
+            cax.set_xscale("symlog", linthresh=max(time[1], 1e-6) if len(time) > 1 else 1e-6)
+            plt.tight_layout()
+            plt.savefig(os.path.join(self.fig_dir, f"{self.curr_name}.pdf"))
+            plt.close(fig)
+        elif self.runtype == "analysis":
+            if self.database is None:
+                raise Exception("No database file for analysis run.")
             if self.runsteps != 0:
                 for i in range(1, self.runsteps + 1, 1):
                     self.net.step()
@@ -1033,7 +1758,10 @@ class ModelBase(object):
         self.thermo_data.update({"thermo": {"model": self.model.split("/")[-1], "moles": self.moles, "gas_reactions": gas1.n_reactions,
             "gas_species": gas1.n_species, "fuel": self.fuel, "air": self.air,
             "phi": self.phi, "T0": gas1.T, "P0": gas1.P, "V0": combustor.volume,
-            "skip_falloff":not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody
+            "skip_falloff":not self.enable_falloff, "skip_thirdbody": not self.enable_thirdbody,
+            "skip_flow_devices": not self.enable_flow_devices, "skip_walls": not self.enable_walls,
+            "skip_connector_composition_dependence": not self.enable_connector_composition_dependence,
+            "skip_connector_pressure_composition_dependence": not self.enable_connector_pressure_composition_dependence
             }})
         # Add surface data if it exists
         if self.surface:
@@ -1057,7 +1785,7 @@ class ModelBase(object):
         # the simulation only contains one reactor
         self.net = ct.ReactorNet([combustor, afterburner])
         self.net.max_time_step = self.max_time_step
-        self.net.max_steps = self.max_steps
+        self.net.max_steps = int(self.max_steps)
         # apply numerical options
         self.apply_numerical_options()
         # add total number of variables
@@ -1200,13 +1928,20 @@ class ModelBase(object):
                 warnings.simplefilter("ignore")
                 surf = ct.Interface(self.model, self.sphase, [gas])
             surf.TPX = gas.T, gas.P, self.surface
+            if self.inert_surface:
+                # Zero every surface reaction rate while keeping the coverage
+                # equations. This is the control for attributing the surface's
+                # effect on performance: it holds the number of equations fixed
+                # and removes only their chemistry, so any difference against
+                # the reacting case cannot be a dimension effect.
+                surf.set_multiplier(0.0)
             rsurf = ct.ReactorSurface(surf, r, A=area)
             self.thermo_data["thermo"].update({"surface":self.surface,
                 "surface_species":surf.n_species, "surface_reactions":surf.n_reactions,
-                "surf_area":rsurf.area,})
+                "surf_area":rsurf.area, "inert_surface":bool(self.inert_surface),})
         self.net = ct.ReactorNet([r])
         self.net.max_time_step = self.max_time_step
-        self.net.max_steps = self.max_steps
+        self.net.max_steps = int(self.max_steps)
         self.apply_numerical_options()
         # get connection if analysis
         if self.runtype == "analysis":
@@ -1241,6 +1976,14 @@ class ModelBase(object):
             return self.well_stirred_reactor
         elif name == "n_reactors":
             return self.n_reactors
+        elif name == "cvi_batch_reactor":
+            return self.cvi_batch_reactor
+        elif name == "cracker_combustor":
+            return self.cracker_combustor
+        elif name == "catalytic_batch_reactor":
+            return self.catalytic_batch_reactor
+        elif name == "egr_catalytic_chain":
+            return self.egr_catalytic_chain
         else:
             raise Exception("Invalid problem given.")
 
@@ -1269,6 +2012,10 @@ class ModelBase(object):
             "phi": self.phi, "T0": gas.T, "P0": gas.P, "V0": vol,
             "skip_falloff": not self.enable_falloff,
             "skip_thirdbody": not self.enable_thirdbody,
+            "skip_flow_devices": not self.enable_flow_devices,
+            "skip_walls": not self.enable_walls,
+            "skip_connector_composition_dependence": not self.enable_connector_composition_dependence,
+            "skip_connector_pressure_composition_dependence": not self.enable_connector_pressure_composition_dependence,
             "n_reactors":self.nrs, "series": self.series
             }})
         # surf phase
@@ -1318,7 +2065,7 @@ class ModelBase(object):
                 rsurf = ct.ReactorSurface(surf, r, A=area)
         self.net = ct.ReactorNet(reactors)
         self.net.max_time_step = self.max_time_step
-        self.net.max_steps = self.max_steps
+        self.net.max_steps = int(self.max_steps)
         self.apply_numerical_options()
         # get connection if analysis
         if self.runtype == "analysis":
@@ -1476,7 +2223,11 @@ class ModelBase(object):
         self.net.preconditioner = self.precon
         self.net.derivative_settings = {"skip-falloff": not self.enable_falloff,
                 "skip-third-bodies": not self.enable_thirdbody,
-                "skip-coverage-dependence": True, "skip-electrochemistry": True, "skip-flow-devices": True, "skip-walls": True}
+                "skip-coverage-dependence": True, "skip-electrochemistry": True,
+                "skip-flow-devices": not self.enable_flow_devices,
+                "skip-walls": not self.enable_walls,
+                "skip-connector-composition-dependence": not self.enable_connector_composition_dependence,
+                "skip-connector-pressure-composition-dependence": not self.enable_connector_pressure_composition_dependence}
         self.net.max_time_step = 1e-16
         self.net.initialize()
         self.net.step()
@@ -1572,4 +2323,5 @@ class ModelBase(object):
                     print(f"{self.__class__.__name__}: surf fuel not found in model.")
         self.surface = surf_obj.surface
         self.sphase = surf_obj.sphase
+        self.bphase = getattr(surf_obj, "bphase", None)
         self.classifiers = self.classifiers[:2] + [self.surfname,] + self.classifiers[2:]

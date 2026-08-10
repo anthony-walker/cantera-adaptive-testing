@@ -89,6 +89,18 @@ def parser_setup(add_mod=True, add_probs=True):
                         help="Turn on the falloff reaction evaluation for preconditioning")
     parser.add_argument('--enable_thirdbody', action='store_true', default=False,
                         help="Turn on the thirdbody reaction evaluation for preconditioning")
+    parser.add_argument('--enable_flow_devices', action='store_true', default=False,
+                        help="Include cross-reactor flow-device (MFC/valve/PressureController) "
+                             "terms in the preconditioner Jacobian.")
+    parser.add_argument('--enable_walls', action='store_true', default=False,
+                        help="Include cross-reactor wall heat-transfer terms in the "
+                             "preconditioner Jacobian.")
+    parser.add_argument('--enable_connector_composition_dependence', action='store_true', default=False,
+                        help="Include composition-dependence of connector (flow-device) terms "
+                             "in the preconditioner Jacobian.")
+    parser.add_argument('--enable_connector_pressure_composition_dependence', action='store_true', default=False,
+                        help="Include pressure-composition-dependence of connector (flow-device) "
+                             "terms in the preconditioner Jacobian.")
     parser.add_argument('-ASF', '--append_surface_fuel', action='store_true',
                         default=False,
                         help="Append surface fuel to model fuel")

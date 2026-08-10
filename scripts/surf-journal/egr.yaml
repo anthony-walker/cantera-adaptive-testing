@@ -1,0 +1,25 @@
+Hydrogen-stress-PlatinumMedium-0ep00:
+  egr_catalytic_chain:
+    runtime: 0.47325
+    nruns: 3
+    steps: 5010.0
+Hydrogen-stress-PlatinumMedium-0ep00-efd-ecd-epd:
+  egr_catalytic_chain:
+    runtime: 0.10871933333333333
+    nruns: 3
+    steps: 1840.0
+Hydrogen-stress-PlatinumMedium-0ep00-efd-ewl-ecd-epd:
+  egr_catalytic_chain:
+    runtime: 0.108537
+    nruns: 3
+    steps: 1840.0
+Hydrogen-stress-PlatinumMedium-mass:
+  egr_catalytic_chain:
+    runtime: 0.11485166666666667
+    nruns: 3
+    steps: 4100.0
+Hydrogen-stress-PlatinumMedium-moles:
+  egr_catalytic_chain:
+    runtime: 0.10957833333333333
+    nruns: 3
+    steps: 4050.0

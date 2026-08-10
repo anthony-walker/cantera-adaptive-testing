@@ -1,0 +1,164 @@
+description: |-
+  NH3 surface chemistry on Ni.
+
+  Ref: A. Appari, V. M. Janardhanan, S. Jayanti, L. Maier, S. Tischer,
+       O. Deutschmann, "Micro-kinetic modeling of NH3 decomposition on Ni and
+       its application to solid oxide fuel cells," Chem. Eng. Sci. 66 (2011)
+       5184-5191.
+
+  Source file: NH3_Ni_2011_DETCHEM.txt (DETCHEM release 2011-11-10),
+  https://www.detchem.com/mechanisms
+  Converted to Cantera YAML for this project (nrg-cantera-project,
+  sources/external-surf-mech-candidates); rate parameters are identical to the
+  load-tested conversion converted-yaml/ni_nh3_surf.yaml (validated against the
+  C3Mech gas phase, H2:NH3 flux ratio 1.5).
+
+  22 irreversible reactions on a Ni site (site density 2.66e-09 mol/cm^2),
+  8 adsorbates plus the bare NI(S) site. No coverage dependencies. Adsorbate
+  thermo entries are zero placeholders: valid here because every reaction is
+  written as an irreversible pair, so thermo never enters the rates. Do not
+  reverse these reactions or compute surface equilibrium with this file.
+
+  This file is not a standalone mechanism. It provides species and reactions
+  sections for import by a gas-phase model file, e.g.:
+
+    - name: surface-nickel
+      thermo: ideal-surface
+      adjacent-phases: [gas]
+      elements: [Ni, H, O, N]
+      species:
+      - ni-surf.yaml/species: [NI(S), H(S), O(S), OH(S), H2O(S), NH3(S),
+          NH2(S), NH(S), N(S)]
+      kinetics: surface
+      reactions:
+      - ni-surf.yaml/reactions: all
+      site-density: 2.66e-09 mol/cm^2
+      state: {T: 875.0, coverages: {NI(S): 1.0}}
+
+  The adjacent gas phase must declare H2, O2, H2O, NH3, and N2.
+
+generator: manual packaging from ni_nh3_surf.yaml (DETCHEM conversion)
+cantera-version: 4.0.0a2
+date: Wed, 05 Aug 2026
+
+units: {length: cm, quantity: mol, activation-energy: kJ/mol}
+
+species:
+- name: NI(S)
+  composition: {Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: H(S)
+  composition: {H: 1, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: O(S)
+  composition: {O: 1, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: OH(S)
+  composition: {O: 1, H: 1, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: H2O(S)
+  composition: {O: 1, H: 2, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: NH3(S)
+  composition: {N: 1, H: 3, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: NH2(S)
+  composition: {N: 1, H: 2, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: NH(S)
+  composition: {N: 1, H: 1, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: N(S)
+  composition: {N: 1, Ni: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+reactions:
+- equation: H2 + NI(S) + NI(S) => H(S) + H(S)  # Reaction 1
+  sticking-coefficient: {A: 0.01, b: 0.0, Ea: 0.0}
+- equation: H(S) + H(S) => NI(S) + NI(S) + H2  # Reaction 2
+  rate-constant: {A: 3.315e+19, b: 0.0, Ea: 82.21}
+- equation: O2 + NI(S) + NI(S) => O(S) + O(S)  # Reaction 3
+  sticking-coefficient: {A: 0.01, b: 0.0, Ea: 0.0}
+- equation: O(S) + O(S) => NI(S) + NI(S) + O2  # Reaction 4
+  rate-constant: {A: 3.928e+23, b: 0.0, Ea: 473.41}
+- equation: H2O + NI(S) => H2O(S)  # Reaction 5
+  sticking-coefficient: {A: 0.1, b: 0.0, Ea: 0.0}
+- equation: H2O(S) => NI(S) + H2O  # Reaction 6
+  rate-constant: {A: 4747000000000.0, b: 0.0, Ea: 62.09}
+- equation: O(S) + H(S) => OH(S) + NI(S)  # Reaction 7
+  rate-constant: {A: 5e+22, b: 0.0, Ea: 97.9}
+- equation: OH(S) + NI(S) => O(S) + H(S)  # Reaction 8
+  rate-constant: {A: 1.761e+21, b: 0.0, Ea: 36.0}
+- equation: OH(S) + H(S) => H2O(S) + NI(S)  # Reaction 9
+  rate-constant: {A: 3e+20, b: 0.0, Ea: 42.7}
+- equation: H2O(S) + NI(S) => OH(S) + H(S)  # Reaction 10
+  rate-constant: {A: 2.068e+21, b: 0.0, Ea: 91.07}
+- equation: OH(S) + OH(S) => O(S) + H2O(S)  # Reaction 11
+  rate-constant: {A: 3e+21, b: 0.0, Ea: 100.0}
+- equation: O(S) + H2O(S) => OH(S) + OH(S)  # Reaction 12
+  rate-constant: {A: 5.871e+23, b: 0.0, Ea: 210.27}
+- equation: NH3 + NI(S) => NH3(S)  # Reaction 13
+  sticking-coefficient: {A: 0.011, b: 0.0, Ea: 0.0}
+- equation: NH3(S) => NI(S) + NH3  # Reaction 14
+  rate-constant: {A: 821000000000000.0, b: 0.0, Ea: 78.63}
+- equation: N2 + NI(S) + NI(S) => N(S) + N(S)  # Reaction 15
+  sticking-coefficient: {A: 1e-06, b: 0.0, Ea: 0.0}
+- equation: N(S) + N(S) => NI(S) + NI(S) + N2  # Reaction 16
+  rate-constant: {A: 4.442e+22, b: 0.0, Ea: 210.84}
+- equation: NH3(S) + NI(S) => NH2(S) + H(S)  # Reaction 17
+  rate-constant: {A: 5.723e+22, b: 0.0, Ea: 78.99}
+- equation: NH2(S) + H(S) => NH3(S) + NI(S)  # Reaction 18
+  rate-constant: {A: 1.32e+24, b: 0.0, Ea: 48.81}
+- equation: NH2(S) + NI(S) => NH(S) + H(S)  # Reaction 19
+  rate-constant: {A: 2.718e+22, b: 0.0, Ea: 75.74}
+- equation: NH(S) + H(S) => NH2(S) + NI(S)  # Reaction 20
+  rate-constant: {A: 3.702e+19, b: 0.0, Ea: 74.87}
+- equation: NH(S) + NI(S) => N(S) + H(S)  # Reaction 21
+  rate-constant: {A: 6.213e+19, b: 0.0, Ea: 22.93}
+- equation: N(S) + H(S) => NH(S) + NI(S)  # Reaction 22
+  rate-constant: {A: 2.07e+19, b: 0.0, Ea: 156.04}

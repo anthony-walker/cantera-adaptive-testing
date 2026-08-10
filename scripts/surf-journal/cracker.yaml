@@ -1,0 +1,30 @@
+AmmoniaC3-NickelCracker-0ep00:
+  cracker_combustor:
+    runtime: 14.611205
+    nruns: 3
+    failures: 0
+    steps: 175832.0
+AmmoniaC3-NickelCracker-0ep00-efd-ecd-epd:
+  cracker_combustor:
+    runtime: 3.0573533333333334
+    nruns: 3
+    failures: 0
+    steps: 18581.0
+AmmoniaC3-NickelCracker-0ep00-etb-efo-efd-ecd-epd:
+  cracker_combustor:
+    runtime: 2.897425666666667
+    nruns: 3
+    failures: 0
+    steps: 17015.0
+AmmoniaC3-NickelCracker-mass:
+  cracker_combustor:
+    runtime: 0.3846513333333333
+    nruns: 3
+    failures: 0
+    steps: 4693.0
+AmmoniaC3-NickelCracker-moles:
+  cracker_combustor:
+    runtime: 0.38427133333333335
+    nruns: 3
+    failures: 0
+    steps: 4597.0

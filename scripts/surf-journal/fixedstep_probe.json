@@ -1,0 +1,62 @@
+{
+  "mass_n1": {
+    "level": "mass",
+    "n": 1,
+    "wall": 34.22550678253174,
+    "steps": 100,
+    "t_end": 3.516724469851345e-08,
+    "t_target": 1e-05,
+    "prec_evals": 0,
+    "prec_solves": 0,
+    "err_test_fails": 4,
+    "n_vars": 3800
+  },
+  "exclude_n1": {
+    "level": "exclude",
+    "n": 1,
+    "wall": 3.563612222671509,
+    "steps": 100,
+    "t_end": 2.474228869868435e-07,
+    "t_target": 1e-05,
+    "prec_evals": 2,
+    "prec_solves": 264,
+    "err_test_fails": 1,
+    "n_vars": 3799
+  },
+  "flow_n1": {
+    "level": "flow",
+    "n": 1,
+    "wall": 3.993351936340332,
+    "steps": 100,
+    "t_end": 2.474228869868435e-07,
+    "t_target": 1e-05,
+    "prec_evals": 2,
+    "prec_solves": 264,
+    "err_test_fails": 1,
+    "n_vars": 3799
+  },
+  "flow-comp_n1": {
+    "level": "flow-comp",
+    "n": 1,
+    "wall": 349.22327303886414,
+    "steps": 100,
+    "t_end": 2.301069725253837e-07,
+    "t_target": 1e-05,
+    "prec_evals": 2,
+    "prec_solves": 268,
+    "err_test_fails": 1,
+    "n_vars": 3799
+  },
+  "flow-comp-pcomp_n1": {
+    "level": "flow-comp-pcomp",
+    "n": 1,
+    "wall": 371.5265882015228,
+    "steps": 100,
+    "t_end": 2.301069725253837e-07,
+    "t_target": 1e-05,
+    "prec_evals": 2,
+    "prec_solves": 268,
+    "err_test_fails": 1,
+    "n_vars": 3799
+  }
+}

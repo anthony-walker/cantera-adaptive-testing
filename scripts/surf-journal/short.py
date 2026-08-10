@@ -81,5 +81,5 @@ def combine_surf_yamls(direc="performance_data", yml_name="performance.yaml"):
         data = yaml.dump(case_data, f)
 
 if __name__ == "__main__":
-    # run_cases()
+    run_cases()
     combine_surf_yamls(direc=direc, yml_name=yml)

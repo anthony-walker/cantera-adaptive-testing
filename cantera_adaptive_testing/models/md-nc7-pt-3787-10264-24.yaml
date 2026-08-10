@@ -1,0 +1,54 @@
+description: |-
+  LLNL methyl decanoate (biodiesel/FAME surrogate) + n-heptane (diesel
+  cetane surrogate) blend gas mechanism (md-nc7-3787-10264.yaml, 3787
+  species / 10264 reactions), paired with a case-corrected copy of the
+  classic Deutschmann Pt/CH4 surface mechanism (pt-small.yaml /
+  pt-small-lc.yaml; Deutschmann, 26th Symp. (Intl.) on Combustion, 1996)
+  via a genuinely catalytically-active phase -- unlike this gas file's own
+  bundled surface-small/medium/large phases, whose reactions reference gas
+  species in uppercase (H2, O2, ...) against this file's lowercase species
+  names (h2, o2, ...) and are consequently inert (verified: 0/24, 0/132,
+  0/538 reactions touch a gas species in the pre-existing embedding).
+
+  Physical motivation: a biodiesel/diesel blend over a catalytic converter
+  with exhaust-gas recirculation is a realistic, well-studied real-world
+  combination -- biodiesel's fuel-bound oxygen content tends to raise NOx
+  relative to petrodiesel, and EGR is a standard mitigation used alongside
+  catalytic aftertreatment. Same ester/aliphatic-family mechanism whose
+  large-species-count members were independently found (mechanism_scaling.py
+  study, this project) to show the strongest measured preconditioner
+  speed-up of any chemistry family tested (2.68x-36.35x across the ester
+  family, vs. aromatic mechanisms' flat ~1.7-2x regardless of size) --
+  md-nc7-3787-10264.yaml itself was that family's top (3787-species) point.
+
+  Only the gas and the new surface-small-lc phase are declared here; species
+  and reactions are imported by reference from md-nc7-3787-10264.yaml and
+  pt-small.yaml/pt-small-lc.yaml respectively -- no chemistry is duplicated.
+
+phases:
+- name: gas
+  thermo: ideal-gas
+  elements: [C, H, N, O, Ar, He]
+  species:
+  - md-nc7-3787-10264.yaml/species: all
+  kinetics: gas
+  reactions:
+  - md-nc7-3787-10264.yaml/reactions: all
+  state:
+    T: 300.0
+    P: 1.01325e+05
+
+- name: surface-small-lc
+  thermo: ideal-surface
+  adjacent-phases: [gas]
+  elements: [Pt, H, O, C]
+  species:
+  - pt-small.yaml/species: [PT(S), H(S), H2O(S), OH(S), CO(S), CO2(S), CH3(S), CH2(S)s,
+      CH(S), C(S), O(S)]
+  kinetics: surface
+  reactions:
+  - pt-small-lc.yaml/reactions: all
+  state:
+    T: 900.0
+    coverages: {O(S): 0.0, PT(S): 0.5, H(S): 0.5}
+  site-density: 2.7063e-09

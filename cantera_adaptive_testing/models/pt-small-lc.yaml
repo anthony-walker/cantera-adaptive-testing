@@ -1,0 +1,81 @@
+description: |-
+  Case-corrected copy of pt-small.yaml's reactions (Deutschmann, 26th Symp.
+  (Intl.) on Combustion, 1996, pp. 1747-1754 -- classic Pt/CH4 combustion
+  microkinetics, ptcombust.cti origin) for pairing with gas mechanisms that
+  use lowercase species names (h2, o2, h, o, h2o, oh, co, co2, ch4) rather
+  than pt-small.yaml's own uppercase convention (H2, O2, ...).
+
+  Root cause this file works around: pt-small.yaml's reaction equations
+  reference gas species by exact-match name (Cantera species names are
+  case-sensitive); several of this project's largest gas mechanisms
+  (NHexadecane, MethylFiveDeconate, MethylNineDeconate,
+  MethylDeconateNHeptane, TwoMethylnonadecane) name these species lowercase,
+  so importing pt-small.yaml's reactions as-is against those files silently
+  drops every gas-touching reaction (verified: 24 reactions present, 0
+  touching a gas species) while leaving the surface-only shuffle reactions
+  intact. Species/thermo are UNCHANGED (imported from pt-small.yaml, case
+  applies only to surface species which are unaffected); only the 9
+  gas-species tokens appearing in reaction equations (H2, O2, H, O, H2O, OH,
+  CO, CO2, CH4) are lowercased here. Rate parameters are otherwise
+  byte-identical to pt-small.yaml.
+
+units: {length: cm, quantity: mol, activation-energy: J/mol}
+
+reactions:
+- equation: h2 + 2 PT(S) => 2 H(S)  # Reaction 1
+  rate-constant: {A: 4.4579e+10, b: 0.5, Ea: 0}
+  orders: {PT(S): 1}
+- equation: 2 H(S) => h2 + 2 PT(S)  # Reaction 2
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 67400}
+  coverage-dependencies:
+    H(S): {a: 0.0, m: 0.0, E: -6000.0}
+- equation: h + PT(S) => H(S)  # Reaction 3
+  sticking-coefficient: {A: 1.0, b: 0, Ea: 0}
+- equation: o2 + 2 PT(S) => 2 O(S)  # Reaction 4
+  rate-constant: {A: 1.8e+21, b: -0.5, Ea: 0}
+  duplicate: true
+- equation: o2 + 2 PT(S) => 2 O(S)  # Reaction 5
+  sticking-coefficient: {A: 0.023, b: 0, Ea: 0}
+  duplicate: true
+- equation: 2 O(S) => o2 + 2 PT(S)  # Reaction 6
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 213200}
+  coverage-dependencies:
+    O(S): {a: 0.0, m: 0.0, E: -6.0e+04}
+- equation: o + PT(S) => O(S)  # Reaction 7
+  sticking-coefficient: {A: 1.0, b: 0, Ea: 0}
+- equation: h2o + PT(S) => H2O(S)  # Reaction 8
+  sticking-coefficient: {A: 0.75, b: 0, Ea: 0}
+- equation: H2O(S) => h2o + PT(S)  # Reaction 9
+  rate-constant: {A: 1.0e+13, b: 0, Ea: 40300}
+- equation: oh + PT(S) => OH(S)  # Reaction 10
+  sticking-coefficient: {A: 1.0, b: 0, Ea: 0}
+- equation: OH(S) => oh + PT(S)  # Reaction 11
+  rate-constant: {A: 1.0e+13, b: 0, Ea: 192800}
+- equation: H(S) + O(S) <=> OH(S) + PT(S)  # Reaction 12
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 11500}
+- equation: H(S) + OH(S) <=> H2O(S) + PT(S)  # Reaction 13
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 17400}
+- equation: OH(S) + OH(S) <=> H2O(S) + O(S)  # Reaction 14
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 48200}
+- equation: co + PT(S) => CO(S)  # Reaction 15
+  rate-constant: {A: 1.618e+20, b: 0.5, Ea: 0}
+  orders: {PT(S): 2}
+- equation: CO(S) => co + PT(S)  # Reaction 16
+  rate-constant: {A: 1.0e+13, b: 0, Ea: 125500}
+- equation: CO2(S) => co2 + PT(S)  # Reaction 17
+  rate-constant: {A: 1.0e+13, b: 0, Ea: 20500}
+- equation: CO(S) + O(S) => CO2(S) + PT(S)  # Reaction 18
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 105000}
+- equation: ch4 + 2 PT(S) => CH3(S) + H(S)  # Reaction 19
+  rate-constant: {A: 4.6334e+20, b: 0.5, Ea: 0}
+  orders: {PT(S): 2.3}
+- equation: CH3(S) + PT(S) => CH2(S)s + H(S)  # Reaction 20
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 20000}
+- equation: CH2(S)s + PT(S) => CH(S) + H(S)  # Reaction 21
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 20000}
+- equation: CH(S) + PT(S) => C(S) + H(S)  # Reaction 22
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 20000}
+- equation: C(S) + O(S) => CO(S) + PT(S)  # Reaction 23
+  rate-constant: {A: 3.7e+21, b: 0, Ea: 62800}
+- equation: CO(S) + PT(S) => C(S) + O(S)  # Reaction 24
+  rate-constant: {A: 1.0e+18, b: 0, Ea: 184000}

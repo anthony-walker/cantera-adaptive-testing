@@ -13,6 +13,9 @@ threshold-analysis/
 cancel_jobs.sh
 missed_jobs.sh
 *.db
+*_run.log
+.studies_state.json
+scripts/surf-journal/PAPER_STATUS.md
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
@@ -148,3 +151,8 @@ dmypy.json
 .pyre/
 
 !mcm-data
+
+# surf-journal scratch output and regenerable caches
+scripts/surf-journal/figures/
+scripts/surf-journal/cvi_data_smoke/
+scripts/surf-journal/analysis-out/cache/

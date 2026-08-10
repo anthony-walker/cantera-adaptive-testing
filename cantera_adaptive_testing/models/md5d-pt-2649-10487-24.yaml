@@ -1,0 +1,47 @@
+description: |-
+  LLNL methyl decanoate (biodiesel/FAME surrogate, "MD5D") gas mechanism
+  (md5d-2649-10487.yaml, 2649 species / 10487 reactions), paired with a
+  case-corrected copy of the classic Deutschmann Pt/CH4 surface mechanism
+  (pt-small.yaml / pt-small-lc.yaml; Deutschmann, 26th Symp. (Intl.) on
+  Combustion, 1996) via a genuinely catalytically-active phase -- unlike
+  this gas file's own bundled surface-small/medium/large phases, whose
+  reactions reference gas species in uppercase (H2, O2, ...) against this
+  file's lowercase species names (h2, o2, ...) and are consequently inert
+  (verified: 0/24, 0/132, 0/538 reactions touch a gas species in the
+  pre-existing embedding).
+
+  Built for the surf-chem paper's ct-dev performance re-baseline (ester
+  reference-fuel size ladder, 2026-08).
+
+  Only the gas and the new surface-small-lc phase are declared here; species
+  and reactions are imported by reference from md5d-2649-10487.yaml and
+  pt-small.yaml/pt-small-lc.yaml respectively -- no chemistry is
+  duplicated.
+
+phases:
+- name: gas
+  thermo: ideal-gas
+  elements: [C, H, N, O, Ar, He]
+  species:
+  - md5d-2649-10487.yaml/species: all
+  kinetics: gas
+  reactions:
+  - md5d-2649-10487.yaml/reactions: all
+  state:
+    T: 300.0
+    P: 1.01325e+05
+
+- name: surface-small-lc
+  thermo: ideal-surface
+  adjacent-phases: [gas]
+  elements: [Pt, H, O, C]
+  species:
+  - pt-small.yaml/species: [PT(S), H(S), H2O(S), OH(S), CO(S), CO2(S), CH3(S), CH2(S)s,
+      CH(S), C(S), O(S)]
+  kinetics: surface
+  reactions:
+  - pt-small-lc.yaml/reactions: all
+  state:
+    T: 900.0
+    coverages: {O(S): 0.0, PT(S): 0.5, H(S): 0.5}
+  site-density: 2.7063e-09

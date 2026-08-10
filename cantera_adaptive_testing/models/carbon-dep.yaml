@@ -1,0 +1,100 @@
+description: |-
+  Pyrolytic-carbon deposition surface mechanism for CVI/CVD conditions,
+  intended to couple with the Norinaga & Deutschmann light-hydrocarbon
+  pyrolysis gas mechanism (norinaga-245-827.yaml).
+
+  Site chemistry (surface radical population): HACA soot-surface-growth
+  steps in Arrhenius form from Table 2 of Mokashi et al., Chem. Eng. J.
+  485 (2024) 149684 (doi:10.1016/j.cej.2024.149684), which follow the
+  ABF2000 mechanism (Appel, Bockhorn, Frenklach, Combust. Flame 121
+  (2000) 122-136). CSH(S) is an H-terminated site (Csoot-H), CS(S) a
+  dehydrogenated radical site (Csoot*).
+
+  Deposition steps: per-precursor rate parameters (A in m/s, Ea in
+  kJ/mol) from Table 3 of Mokashi et al. (2024), the deposition model
+  descended from Becker & Huettinger and Li, Norinaga, Zhang &
+  Deutschmann, Compos. Sci. Technol. 68 (2008) 1097-1104. Modeling
+  choice: Table 3's fitted Langmuir-form H2-inhibition functions are not
+  representable as power-law kinetics; instead each precursor deposits
+  on radical sites CS(S) (pre-exponentials rescaled by the site density,
+  A' = A/GAMMA with GAMMA = 3.82e-5 mol/m^2, i.e. 2.3e19 sites/m^2 from
+  ABF2000), so H2 inhibition emerges mechanistically through the
+  CS(S) + H2 => CSH(S) + H site-blocking step. The ABF C2H2 addition
+  step (Table 2, k3) is intentionally omitted in favor of the Table 3
+  C2H2 deposition entry to avoid double counting.
+
+  All reactions are irreversible; surface-species thermo is therefore
+  only a placeholder (zeros). Bulk carbon C(B) uses NASA graphite
+  thermo (from Cantera's graphite.yaml).
+
+units: {length: m, time: s, quantity: mol, activation-energy: kJ/mol}
+
+# NOTE: the usable surface phase ("surface-deposition", site-density
+# 3.82e-9 mol/cm^2) is defined in norinaga-245-827.yaml, adjacent to that
+# file's gas phase and to carbon-bulk below; this file provides the
+# species and reactions it imports. Constructing the interface requires
+# BOTH adjacent phases, e.g.
+#   gas  = ct.Solution("norinaga-245-827.yaml", "gas")
+#   bulk = ct.Solution("norinaga-245-827.yaml", "carbon-bulk")
+#   surf = ct.Interface("norinaga-245-827.yaml", "surface-deposition", [gas, bulk])
+phases:
+- name: carbon-bulk
+  thermo: fixed-stoichiometry
+  elements: [C]
+  species: [C(B)]
+  state:
+    T: 1273.0
+    P: 8.0e+03
+
+species:
+- name: C(B)
+  composition: {C: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [200.0, 1000.0, 5000.0]
+    data:
+    - [-0.310872072, 4.40353686e-03, 1.90394118e-06, -6.38546966e-09, 2.98964248e-12,
+      -108.650794, 1.11382953]
+    - [1.45571829, 1.71702216e-03, -6.97562786e-07, 1.35277032e-10, -9.67590652e-15,
+      -695.138814, -8.52583033]
+  equation-of-state:
+    model: constant-volume
+    density: 2.16 g/cm^3
+- name: CS(S)
+  composition: {C: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+- name: CSH(S)
+  composition: {C: 1, H: 1}
+  thermo:
+    model: NASA7
+    temperature-ranges: [300.0, 1000.0, 3000.0]
+    data:
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    - [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+reactions:
+# --- site (radical population) chemistry: Mokashi 2024 Table 2 / ABF2000 ---
+- equation: CSH(S) + H => CS(S) + H2
+  rate-constant: {A: 4.17e+07, b: 0.0, Ea: 54.40}
+- equation: CS(S) + H2 => CSH(S) + H
+  rate-constant: {A: 3.9e+06, b: 0.0, Ea: 46.02}
+- equation: CS(S) + H => CSH(S)
+  rate-constant: {A: 2.0e+07, b: 0.0, Ea: 0.0}
+# --- precursor deposition: Mokashi 2024 Table 3, A' = A(m/s)/3.82e-5 mol/m^2 ---
+- equation: CS(S) + CH4 => CSH(S) + C(B) + 1.5 H2
+  rate-constant: {A: 1.047e+17, b: 0.0, Ea: 446.0}
+- equation: CS(S) + C2H6 => CSH(S) + 2 C(B) + 2.5 H2
+  rate-constant: {A: 2.618e+17, b: 0.0, Ea: 268.0}
+- equation: CS(S) + C2H4 => CSH(S) + 2 C(B) + 1.5 H2
+  rate-constant: {A: 1.898e+08, b: 0.0, Ea: 155.0}
+- equation: CS(S) + C2H2 => CSH(S) + 2 C(B) + 0.5 H2
+  rate-constant: {A: 5.314e+06, b: 0.0, Ea: 126.0}
+- equation: CS(S) + C4H6 => CSH(S) + 4 C(B) + 2.5 H2
+  rate-constant: {A: 1.898e+07, b: 0.0, Ea: 142.0}
+- equation: CS(S) + C6H6 => CSH(S) + 6 C(B) + 2.5 H2
+  rate-constant: {A: 6.152e+10, b: 0.0, Ea: 217.0}

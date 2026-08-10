@@ -1,0 +1,10 @@
+PtExhaustEdge-PlatinumEdge-0ep00:
+  catalytic_batch_reactor:
+    runtime: 2.4784396666666666
+    nruns: 3
+    steps: 2220.0
+PtExhaustEdge-PlatinumEdge-mass:
+  catalytic_batch_reactor:
+    runtime: 24.321710666666664
+    nruns: 3
+    steps: 6310.0

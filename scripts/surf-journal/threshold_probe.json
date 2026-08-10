@@ -1,0 +1,72 @@
+{
+  "0e+00": {
+    "threshold": 0.0,
+    "wall": 298.18104124069214,
+    "steps": 268,
+    "prec_evals": 5,
+    "prec_solves": 761,
+    "n_vars": 3799,
+    "nnz_jacobian": 14345024,
+    "nnz_matrix": 14345024
+  },
+  "1e-18": {
+    "threshold": 1e-18,
+    "wall": 239.0395610332489,
+    "steps": 268,
+    "prec_evals": 5,
+    "prec_solves": 745,
+    "n_vars": 3799,
+    "nnz_jacobian": 14345024,
+    "nnz_matrix": 6556253
+  },
+  "1e-12": {
+    "threshold": 1e-12,
+    "wall": 252.5261151790619,
+    "steps": 268,
+    "prec_evals": 5,
+    "prec_solves": 748,
+    "n_vars": 3799,
+    "nnz_jacobian": 14345024,
+    "nnz_matrix": 462630
+  },
+  "1e-08": {
+    "threshold": 1e-08,
+    "wall": 239.12481307983398,
+    "steps": 272,
+    "prec_evals": 5,
+    "prec_solves": 757,
+    "n_vars": 3799,
+    "nnz_jacobian": 14345024,
+    "nnz_matrix": 35350
+  },
+  "1e-04": {
+    "threshold": 0.0001,
+    "wall": 255.37375497817993,
+    "steps": 271,
+    "prec_evals": 5,
+    "prec_solves": 784,
+    "n_vars": 3799,
+    "nnz_jacobian": 14345025,
+    "nnz_matrix": 34609
+  },
+  "1e-02": {
+    "threshold": 0.01,
+    "wall": 256.4827010631561,
+    "steps": 266,
+    "prec_evals": 5,
+    "prec_solves": 789,
+    "n_vars": 3799,
+    "nnz_jacobian": 14345024,
+    "nnz_matrix": 26147
+  },
+  "1e-01": {
+    "threshold": 0.1,
+    "wall": 214.21283721923828,
+    "steps": 274,
+    "prec_evals": 5,
+    "prec_solves": 781,
+    "n_vars": 3799,
+    "nnz_jacobian": 14345024,
+    "nnz_matrix": 20213
+  }
+}

@@ -309,44 +309,44 @@ def plot_box_threshold(yml_name="performance.yaml", problem="plug_flow_reactor",
     # filter by keys
     keys = data.keys()
     keys = list(keys)
-    kmods = set()
-    # get runtime data
-    p_data = []
-    m_data = []
+    # get runtime data, grouped by the case key's model name (everything
+    # before the variant token) -- matching by species count silently pools
+    # distinct models of equal size (A2 and C5 are both 130 species)
+    p_data = {}
+    m_data = {}
     for k in keys:
         if problem in data[k].keys():
+            base = k.rsplit("-", 1)[0]
             nspecies = data[k][problem]["thermo"]["gas_species"] + data[k][problem]["thermo"].get("surface_species", 0)
             runtime = data[k][problem]["runtime"]
-            if "mass" in k:
-                m_data.append((nspecies, runtime))
+            if k.endswith("-mass"):
+                m_data[base] = (nspecies, runtime)
             else:
-                p_data.append((nspecies, float(data[k][problem]["numerical"]["threshold"]), runtime))
-    m_data.sort()
-    p_data.sort()
+                p_data.setdefault(base, []).append(
+                    (float(data[k][problem]["numerical"]["threshold"]), runtime))
+    model_order = sorted(m_data, key=lambda b: (m_data[b][0], b))
     speedups = []
-    thresholds = []
-    # create speedup
-    for nsp, mrt in m_data:
-        model_speeds = []
-        for nsp2, th, prt in p_data:
-            if nsp == nsp2:
-                model_speeds.append(mrt/prt)
-            elif nsp2 > nsp:
-                break
-        speedups.append(model_speeds)
-    unique_species, mrts = zip(*m_data)
-    unique_species = list(unique_species)
+    unique_species = []
+    for b in model_order:
+        nsp, mrt = m_data[b]
+        speedups.append([mrt / prt for th, prt in sorted(p_data.get(b, []))])
+        unique_species.append(nsp)
     print(f"{name}: {problem}")
-    for i, us in enumerate(unique_species):
-        print("Speedup range:", us, np.amin(speedups[i]), np.amax(speedups[i]))
+    for b, us, sp in zip(model_order, unique_species, speedups):
+        print("Speedup range:", b, us, np.amin(sp), np.amax(sp))
     print("-" * 100)
     # create plot
     w = 0.1
     def width(p, w): return 10**(np.log10(p)+w/2.)-10**(np.log10(p)-w/2.)
     medianprops = {'linestyle': '-', 'linewidth': 2, 'color': '#d95f02'}
     fig = plt.figure(figsize=(6, 10))
-    plt.boxplot(speedups, positions=unique_species, widths=width(
-        unique_species, w), showfliers=False, medianprops=medianprops)
+    # dodge boxes that share a species count so neither hides the other
+    positions = list(unique_species)
+    for i in range(1, len(positions)):
+        if positions[i] <= positions[i - 1] * 1.001:
+            positions[i] = positions[i - 1] * 1.3
+    plt.boxplot(speedups, positions=positions, widths=width(
+        positions, w), showfliers=True, medianprops=medianprops)
     # labels and ticks
     plt.xscale('log')
     plt.yscale('log')
