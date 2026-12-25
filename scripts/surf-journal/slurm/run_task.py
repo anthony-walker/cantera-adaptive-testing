@@ -20,9 +20,16 @@ import subprocess
 
 # Pin numerics to one thread BEFORE numpy/cantera import: the paper's claims
 # are timing ratios, and letting BLAS grab a nondeterministic number of cores
-# in the dense baselines would bias them, not just add noise.
-for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-    os.environ.setdefault(_v, "1")
+# in the dense baselines would bias them, not just add noise. The canonical
+# list and the runtime (threadpoolctl) enforcement live in
+# cantera_adaptive_testing.pinning, which this package's __init__ applies; the
+# duplicate here is deliberate, so the variables are in the environment of every
+# subprocess this runner spawns, not just of runs that import the package.
+# setdefault is avoided: a value inherited from the submitting shell must not
+# be able to quietly un-pin the job.
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
+           "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ[_v] = os.environ.get("SC_NUM_THREADS", "1")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKDIR = os.path.dirname(HERE)          # scripts/surf-journal

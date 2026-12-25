@@ -17,7 +17,18 @@ export SC_ENV_NAME="ct-dev-repro"
 # Where setup_env.sh clones and builds Cantera (needs ~2 GB).
 export SC_BUILD_DIR="$HOME/cantera-build-repro"
 # The exact upstream commit every result in the paper was produced with.
-export SC_CANTERA_COMMIT="9fade70c7"
+# de1bdc9e4 "Fix bug in adaptive preconditioner": before it, the ILUT fill
+# factor was gated on the wrong member (m_drop_tol instead of m_fill_factor),
+# so it was never set and every preconditioned run silently used Eigen's
+# default of 10 rather than m_dim/2. The previous pin, 9fade70c7, is 48 commits
+# behind that, so a cluster build from it would reproduce the bug.
+export SC_CANTERA_COMMIT="de1bdc9e4"
+
+# Threads. Every headline number is a ratio of two wall-clock times and only the
+# dense side is threaded (Cantera builds with CT_SUNDIALS_USE_LAPACK), so an
+# unpinned BLAS rescales the result by an amount that depends on the node's core
+# count. Keep this at 1 unless you are deliberately studying threading.
+export SC_NUM_THREADS=1
 
 # Helpers (do not edit) -------------------------------------------------------
 sc_flags() {

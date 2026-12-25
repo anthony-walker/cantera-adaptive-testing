@@ -65,6 +65,8 @@ import time
 import ruamel.yaml
 import cantera_adaptive_testing.models as models
 import cantera_adaptive_testing.surfaces as surfaces
+from cantera_adaptive_testing.provenance import is_current_record
+from cantera_adaptive_testing.provenance import AVERAGED_FIELDS as _AVERAGED
 
 from connector import SCENARIOS
 
@@ -123,8 +125,15 @@ MAX_STEPS = 200000
 # an option here: macOS rejects lowering it and does not enforce it anyway
 # (verified). With 26 GB of RAM and a 25.7 GB OOM already on record at N=10, an
 # over-budget cell would otherwise thrash for hours and make the machine
-# unusable; 22 GB leaves headroom for the rest of the system.
-RSS_LIMIT_GB = 22.0
+# unusable.
+# Observed peak across every connector_egr run on record is 12.5 GB and the cap
+# has never fired, so 22 GB was far looser than the work needs while sitting
+# only 4 GB below the machine ceiling -- close enough that a single large dense
+# allocation could cross it between two 2 s polls and take the box down rather
+# than the run. 16 GB clears the observed peak with room to spare and leaves
+# 10 GB for everything else. Override with SC_RSS_LIMIT_GB if a genuinely
+# larger cell needs it.
+RSS_LIMIT_GB = float(os.environ.get("SC_RSS_LIMIT_GB", "16.0"))
 # Fixed end time, not fixed steps: the question is whether neglecting connector
 # terms costs CONVERGENCE, so step count must stay the free variable. Matches
 # connector.py's own endtime so the two studies are comparable.
@@ -306,6 +315,8 @@ def _scan_counts(datadir=direc):
             for problem, entry in probs.items():
                 if "exception" in entry:
                     continue
+                if not is_current_record(entry):
+                    continue  # pre-fix record; must be re-run, not resumed
                 counts[case_key] = counts.get(case_key, 0) + 1
     return counts
 
@@ -382,7 +393,7 @@ def status():
     print(f"{sum(counts.values())} total repeats recorded")
 
 
-def _run_capped(cmd, poll=5.0):
+def _run_capped(cmd, poll=2.0):
     """Run cmd, polling its resident set size and killing it if it exceeds
     RSS_LIMIT_GB. Returns (returncode, stdout, stderr, killed, peak_gb).
     No time limit -- slow but progressing runs are allowed to finish, per this
@@ -494,15 +505,24 @@ def combine(datadir=direc, out_yml=yml):
             for problem, entry in probs.items():
                 if "exception" in entry:
                     continue
+                # see perf_ctdev.combine: a pre-fix runtime is setup-inclusive
+                # and unpinned, so averaging it with a corrected one produces a
+                # number belonging to neither regime
+                if not is_current_record(entry):
+                    continue
                 slot = cases.setdefault(tagged, {})
                 if problem not in slot:
                     slot[problem] = entry
                 else:
-                    slot[problem]["runtime"] += entry["runtime"]
+                    for field in _AVERAGED:
+                        if field in entry:
+                            slot[problem][field] += entry[field]
                     slot[problem]["nruns"] = slot[problem].get("nruns", 1) + 1
     for c in cases:
         for p in cases[c]:
-            cases[c][p]["runtime"] /= cases[c][p].get("nruns", 1)
+            for field in _AVERAGED:
+                if field in cases[c][p]:
+                    cases[c][p][field] /= cases[c][p].get("nruns", 1)
     with open(out_yml, "w") as f:
         yaml.dump(cases, f)
     print(f"combined {out_yml}: {len(cases)} cases")

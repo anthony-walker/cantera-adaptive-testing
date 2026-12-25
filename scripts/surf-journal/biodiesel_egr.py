@@ -125,11 +125,11 @@ def run_scaling():
                                      runsteps=RUNSTEPS_SCALING, max_steps=200000,
                                      log=False, out_dir=direc, **cfg)
         m.add_surface(PlatinumSmallLC())
-        t0 = time.time()
         m.egr_catalytic_chain(n_stages=N_SCALING, egr_ratio=0.20, wall_u=WALL_U,
                               wall_a=WALL_A, t_ambient=T_AMBIENT,
                               mdot_fresh=MDOT_FRESH, v_stage=V_STAGE, a_cat=A_CAT)
-        wall = time.time() - t0
+        # integration only -- see ModelBase.integration_time
+        wall = m.integration_time
         data[tag] = {"wall": wall, "t_end": m.net.time, "steps": m.net.solver_stats["steps"]}
         print(f"{tag}: wall={wall:.1f}s steps={data[tag]['steps']} t_end={data[tag]['t_end']:.4e}")
         del m
@@ -148,11 +148,14 @@ def sweep_one(config, n_stages, runsteps):
     m = MethylDeconateNHeptanePt(T=T0, phi=PHI, runtype="performance", runsteps=runsteps,
                                  max_steps=200000, log=False, out_dir=direc, **cfg)
     m.add_surface(PlatinumSmallLC())
-    t0 = time.time()
     m.egr_catalytic_chain(n_stages=n_stages, egr_ratio=0.20, wall_u=WALL_U, wall_a=WALL_A,
                           t_ambient=T_AMBIENT, mdot_fresh=MDOT_FRESH, v_stage=V_STAGE, a_cat=A_CAT)
-    wall = time.time() - t0
-    peak_rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6  # macOS: bytes
+    # integration only. This sweep is the source of the paper's cost-per-step
+    # ratio against N, and construction cost grows with N on both sides.
+    wall = m.integration_time
+    # ru_maxrss is bytes on macOS but KiB on Linux
+    peak_rss_mb = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                   * (1 if sys.platform == "darwin" else 1024) / 1e6)
     result = {"config": config, "n_stages": n_stages, "runsteps": runsteps,
               "wall": wall, "steps": m.net.solver_stats["steps"], "t_end": m.net.time,
               "n_vars": m.net.n_vars, "peak_rss_mb": peak_rss_mb}

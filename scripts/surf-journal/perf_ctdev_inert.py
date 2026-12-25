@@ -34,6 +34,8 @@ import subprocess
 import ruamel.yaml
 import cantera_adaptive_testing.models as models
 import cantera_adaptive_testing.surfaces as surfaces
+from cantera_adaptive_testing.provenance import is_current_record
+from cantera_adaptive_testing.provenance import AVERAGED_FIELDS as _AVERAGED
 
 from perf_ctdev import MODELS, PROBLEMS, VARIANTS, ENDTIME, MAX_STEPS, _token
 
@@ -81,6 +83,8 @@ def _scan_counts(datadir=direc):
             for problem, entry in probs.items():
                 if "exception" in entry:
                     continue
+                if not is_current_record(entry):
+                    continue  # pre-fix record; must be re-run, not resumed
                 key = (parts[0], parts[1], problem, parts[2])
                 counts[key] = counts.get(key, 0) + 1
     return counts
@@ -148,14 +152,23 @@ def combine(datadir=direc, out_yml=yml):
                 for k2, v2 in v1.items():
                     if "exception" in v2:
                         continue
+                    # see perf_ctdev.combine: averaging a pre-fix runtime
+                    # (setup-inclusive, unpinned BLAS) against a corrected one
+                    # yields a number belonging to neither regime
+                    if not is_current_record(v2):
+                        continue
                     if k2 not in case_data[case]:
                         case_data[case][k2] = v2
                     else:
-                        case_data[case][k2]["runtime"] += v2["runtime"]
+                        for field in _AVERAGED:
+                            if field in v2:
+                                case_data[case][k2][field] += v2[field]
                         case_data[case][k2]["nruns"] += 1
     for c in case_data:
         for p in case_data[c]:
-            case_data[c][p]["runtime"] /= case_data[c][p]["nruns"]
+            for field in _AVERAGED:
+                if field in case_data[c][p]:
+                    case_data[c][p][field] /= case_data[c][p]["nruns"]
     with open(out_yml, "w") as f:
         yaml.dump(case_data, f)
     print(f"combined {out_yml}: {len(case_data)} cases")

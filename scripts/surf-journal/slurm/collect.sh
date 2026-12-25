@@ -7,7 +7,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/config.sh"
 if ! python -c "import cantera" 2>/dev/null; then
     set +u; source "$SC_CONDA_SH"; conda activate "$SC_ENV_NAME"; set -u
 fi
-export OMP_NUM_THREADS=1
+export OMP_NUM_THREADS="${SC_NUM_THREADS:-1}"
+export OPENBLAS_NUM_THREADS="$OMP_NUM_THREADS"
+export MKL_NUM_THREADS="$OMP_NUM_THREADS"
+export VECLIB_MAXIMUM_THREADS="$OMP_NUM_THREADS"   # Apple Accelerate ignores OMP_NUM_THREADS
+export BLIS_NUM_THREADS="$OMP_NUM_THREADS"
+export NUMEXPR_NUM_THREADS="$OMP_NUM_THREADS"
 cd "$SC_WORKDIR"
 mkdir -p figures
 

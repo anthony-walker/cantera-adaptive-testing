@@ -41,10 +41,13 @@ def one(level, n_stages):
         runsteps=RUNSTEPS, max_time_step=DT, max_steps=ce.MAX_STEPS,
         log=False, out_dir="fixedstep_probe_data", **cfg)
     cm.add_surface(surfaces.PlatinumSmallLC())
-    t0 = time.time()
     cm.egr_catalytic_chain(n_stages=n_stages, egr_ratio=0.20,
                            wall_u=ce.WALL_U, wall_a=ce.WALL_A)
-    wall = time.time() - t0
+    # integration only. This probe reports cost per integrator step as a ratio
+    # between the direct and preconditioned solvers, and network construction
+    # -- which grows with n_stages and is identical for both solvers -- would
+    # otherwise be charged to both sides and pull the ratio toward one.
+    wall = cm.integration_time
     s = dict(cm.net.solver_stats)
     return {"level": level, "n": n_stages, "wall": wall,
             "steps": int(s["steps"]), "t_end": cm.net.time,

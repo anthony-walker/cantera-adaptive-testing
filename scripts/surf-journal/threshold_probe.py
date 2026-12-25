@@ -40,10 +40,12 @@ def one(threshold):
         max_steps=ce.MAX_STEPS, log=False, out_dir="threshold_probe_data",
         endtime=ce.ENDTIME, **cfg)
     cm.add_surface(surfaces.PlatinumSmallLC())
-    t0 = time.time()
     cm.egr_catalytic_chain(n_stages=1, egr_ratio=0.20,
                            wall_u=ce.WALL_U, wall_a=ce.WALL_A)
-    wall = time.time() - t0
+    # integration only; a timer around the call above would also charge this
+    # run for phase and network construction, which is identical at every
+    # threshold and would flatten the very curve this probe is measuring
+    wall = cm.integration_time
     stats = dict(cm.net.solver_stats)
     rec = {"threshold": threshold, "wall": wall,
            "steps": int(stats["steps"]),

@@ -1,4 +1,4 @@
-import time, sys, json
+import os, time, sys, json
 from cantera_adaptive_testing.models import MethylDeconateNHeptanePt
 from cantera_adaptive_testing.surfaces import PlatinumSmallLC
 
@@ -17,6 +17,12 @@ IGNITE_T = float(sys.argv[10]) if len(sys.argv) > 10 else 1500.0
 POST_IGNITE_MARGIN_S = float(sys.argv[11]) if len(sys.argv) > 11 else 0.003  # keep sampling this much longer after last-stage ignition
 MODE = sys.argv[12] if len(sys.argv) > 12 else 'precon'
 PRECON = (MODE == 'precon')
+# Optional wall-clock budget in hours. The dense N=10 run has no practical end,
+# so its budget IS the experiment: when set, the run stops cleanly at the budget
+# and still writes its final record. 0 (the default) means no budget.
+WALL_BUDGET_S = 3600.0 * float(os.environ.get('SC_LIGHTOFF_WALL_H', '0'))
+# also checkpoint on elapsed time, since one dense step can take minutes
+PARTIAL_EVERY_S = 600.0
 
 SPECIES = ['o2', 'md', 'nc7h16', 'co2', 'h2o']
 # CVODES counters are cheap (no matrix ops) -- record every checkpoint for
@@ -49,9 +55,12 @@ records = []
 t0 = time.time()
 last_stage_ignite_time = None
 step = 0
+last_partial = t0
 for step in range(MAX_STEPS):
     net.step()
-    if step % SAMPLE_EVERY == 0 or step == MAX_STEPS - 1:
+    over_budget = WALL_BUDGET_S > 0 and time.time() - t0 >= WALL_BUDGET_S
+    due = time.time() - last_partial >= PARTIAL_EVERY_S
+    if step % SAMPLE_EVERY == 0 or step == MAX_STEPS - 1 or over_budget or due:
         Ts = [net.reactors[i].T for i in range(N)]
         specvals = {}
         for sp in SPECIES:
@@ -71,7 +80,8 @@ for step in range(MAX_STEPS):
         for sp in SPECIES:
             line += [f"{v:.4e}" for v in specvals[sp]]
         print(", ".join(line), flush=True)
-        if step % (SAMPLE_EVERY * 20) == 0:
+        if step % (SAMPLE_EVERY * 20) == 0 or over_budget or due:
+            last_partial = time.time()
             with open(OUT_PREFIX + '_partial.json', 'w') as f:
                 json.dump({"N": N, "egr_ratio": EGR, "wall_u": WALL_U, "mode": MODE, "records": records}, f)
         if last_stage_ignite_time is None and Ts[-1] >= IGNITE_T:
@@ -81,6 +91,9 @@ for step in range(MAX_STEPS):
             print(f"AUTOSTOP: last stage ignited at t={last_stage_ignite_time:.6e}, "
                   f"stopping at t={net.time:.6e} (margin={POST_IGNITE_MARGIN_S})", flush=True)
             break
+    if over_budget:
+        print(f"WALL_BUDGET reached at step={step} time_s={net.time:.6e}", flush=True)
+        break
 
 wall = time.time() - t0
 with open(OUT_PREFIX + '_final.json', 'w') as f:

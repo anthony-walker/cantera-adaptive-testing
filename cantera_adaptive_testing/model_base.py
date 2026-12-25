@@ -8,6 +8,8 @@ import numpy as np
 import ruamel.yaml
 import cantera as ct
 from functools import wraps
+from contextlib import contextmanager
+from . import pinning
 from .database_utils import *
 import matplotlib.pyplot as plt
 from traceback import format_exc
@@ -54,6 +56,15 @@ class ModelBase(object):
         self.options.setdefault("remove_falloff", False)
         self.options.setdefault("remove_thirdbody", False)
         self.options.setdefault("gphase", "gas")
+        # No problem in this package evaluates a transport property, but fitting
+        # them is O(N^2) and happens eagerly inside ct.Solution: 15.7 s for the
+        # 1389 species gasoline surrogate against 0.17 s without. Worse, only 8
+        # of the 15 mechanisms in the performance campaign carry transport data
+        # at all, so leaving it enabled made construction cost vary arbitrarily
+        # between mechanisms instead of with their size. Forcing it off makes
+        # every mechanism consistent; anything that truly needs transport must
+        # ask for it explicitly.
+        self.options.setdefault("transport_model", None)
         self.options.setdefault("sphase", "surface")
         self.options.setdefault("inert_surface", False)
         # set default to append surface fuel
@@ -126,6 +137,8 @@ class ModelBase(object):
                 print(e)
         # dictionary for logging yaml
         self.yaml_data = {}
+        # integration-only elapsed time; reset per run by the problem decorator
+        self._integration_time = None
         # flag to stop extra modification
         self.not_modified = True
         self.surface = ""
@@ -326,6 +339,14 @@ class ModelBase(object):
     @gphase.setter
     def gphase(self, value):
         self.options["gphase"] = value
+
+    @property
+    def transport_model(self):
+        return self.options["transport_model"]
+
+    @transport_model.setter
+    def transport_model(self, value):
+        self.options["transport_model"] = value
 
     @property
     def inert_surface(self):
@@ -599,6 +620,72 @@ class ModelBase(object):
     def get_stats_keys(self):
         return sorted(list(self.get_numerical_stats().keys()))
 
+    @property
+    def integration_time(self):
+        """ Wall time spent integrating during the most recent problem run.
+
+            Drivers should read this instead of wrapping the problem call in
+            their own timer: a timer on the outside also measures phase and
+            network construction, which is the same work for every solver
+            configuration and so only dilutes the ratio being measured.
+
+            Raises if the last run never entered a timed region -- a "plot" or
+            "analysis" run, or a failure during setup. Returning None there
+            would let a caller write `null` into a results file or format it
+            into a report, turning "this was never measured" into a datum;
+            better to stop at the point the mistake is made. Use
+            `integration_time_or_none` where absence is a legitimate answer.
+        """
+        if self._integration_time is None:
+            raise RuntimeError(
+                f"no integration was timed for runtype={self.runtype!r}: either "
+                "the run failed before integration began, or this is a 'plot'/"
+                "'analysis' run, which does not produce a reportable time")
+        return self._integration_time
+
+    @property
+    def integration_time_or_none(self):
+        """ As `integration_time`, but None instead of raising. """
+        return self._integration_time
+
+    @contextmanager
+    def timed_integration(self):
+        """ Time only the ReactorNet integration.
+
+            Everything outside this region -- ct.Solution and ct.Interface
+            construction, reactor construction, ReactorNet construction and
+            initialize() -- is the same work no matter how the integration is
+            solved, so counting it compresses every reported speed-up toward
+            one. It is not a small correction: constructing a Solution runs an
+            O(N^2) transport fit, which on the 874 species ic8 mechanism is
+            over 90% of the wall time of a short preconditioned run.
+
+            Elapsed time accumulates, so a problem may enter the region more
+            than once (e.g. a staged network) and still report one total.
+        """
+        t0 = time.perf_counter()
+        try:
+            yield
+        finally:
+            self._integration_time = ((self._integration_time or 0.0)
+                                      + time.perf_counter() - t0)
+
+    def run_integration(self):
+        """ Advance the network for a "steady" or "performance" run.
+
+            Shared by every problem method; the bodies were byte-identical in
+            all nine network problems, and keeping a single copy means the
+            timed region cannot drift apart between problems.
+        """
+        with self.timed_integration():
+            if self.runtype == "steady":
+                self.net.advance_to_steady_state(atol=1e-6)
+            elif self.runsteps != 0:
+                for i in range(self.runsteps):
+                    self.net.step()
+            else:
+                self.net.advance(self.sstime)
+
     def problem(func, *args, **kwargs):
         """ This is a decorator wrap simulations in common functions
         """
@@ -641,12 +728,22 @@ class ModelBase(object):
                 yaml_name += "-series" if self.series else "-parallel"
             # run problem
             try:
-                t0 = time.time_ns()
+                self._integration_time = None
+                t0 = time.perf_counter()
                 ret_val = func(self, *args, **kwargs)
-                tf = time.time_ns()
+                tf = time.perf_counter()
+                # The reported runtime is the integration time alone; see
+                # timed_integration() for why setup is excluded. Runtypes that
+                # never enter a timed region ("plot", "analysis") fall back to
+                # the total, which is all they ever reported anyway and is not
+                # a number the paper uses.
+                total_time = tf - t0
+                runtime = (total_time if self._integration_time is None
+                           else self._integration_time)
+                setup_time = total_time - (self._integration_time or 0.0)
                 if self.verbose:
                     spec = self.thermo_data["thermo"]["gas_species"]
-                    print(f"{self.__class__.__name__}: {func.__name__}: {round((tf-t0) * 1e-9, 8)} nspecies: {spec}")
+                    print(f"{self.__class__.__name__}: {func.__name__}: {round(runtime, 8)} (setup {round(setup_time, 8)}) nspecies: {spec}")
             except Exception as e:
                 print(self.__class__.__name__, func.__name__, e)
                 self.exception = format_exc()
@@ -673,12 +770,15 @@ class ModelBase(object):
             # append runtime to runtime table
             elif self.database is not None:
                 if self.runtype == "performance":
-                    append_runtime_table(self.curr_name, round((tf-t0) * 1e-9, 8), self.database)
+                    append_runtime_table(self.curr_name, round(runtime, 8), self.database)
                 if self.runtype != "plot":
                     add_to_thermo_table(self.curr_name, self.thermo_data["thermo"], self.database)
             # update yaml data if log is specified
             if self.log:
-                self.curr_run[func.__name__]["runtime"] = round((tf-t0) * 1e-9, 8)
+                self.curr_run[func.__name__]["runtime"] = round(runtime, 8)
+                # recorded so the split is auditable rather than implicit
+                self.curr_run[func.__name__]["setup_time"] = round(setup_time, 8)
+                self.curr_run[func.__name__]["total_time"] = round(total_time, 8)
                 self.curr_run[func.__name__]["endtime"] = self.net.time
                 self.curr_run[func.__name__]["nruns"] = 1
                 self.curr_run[func.__name__]["runtype"] = self.options["runtype"]
@@ -688,6 +788,10 @@ class ModelBase(object):
                     stats[k] = f"{stats[k]}"
                 self.curr_run[func.__name__].update({"numerical":stats})
                 self.curr_run[func.__name__].update({"config":self.options})
+                # stored per run: a single-threaded claim is only as good as the
+                # evidence sitting next to the number it qualifies
+                self.curr_run[func.__name__].update(
+                    {"threading": pinning.thread_report()})
                 if yaml_name in self.yaml_data:
                     self.yaml_data[yaml_name].update(self.curr_run)
                 else:
@@ -704,7 +808,7 @@ class ModelBase(object):
         # Create inlet to the combustor at atmospheric conditions
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas1 = ct.Solution(self.model, self.gphase)
+            gas1 = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         if self.use_icdb:
             gas1.TP = get_ics_time(self.__class__.__name__+"_network_combustor_exhaust")
         else:
@@ -717,7 +821,7 @@ class ModelBase(object):
         # create exhaust
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas2 = ct.Solution(self.model, self.gphase)
+            gas2 = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         gas2.TPX = gas1.T, ct.one_atm, self.air
         exhaust = ct.IdealGasConstPressureMoleReactor(gas2) if self.moles else ct.IdealGasConstPressureReactor(gas2)
         exhaust.volume = 1.0
@@ -763,16 +867,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # try to run simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            # if self.verbose:
-            #     print(f"Integrating {self.__class__.__name__} to {self.sstime} seconds")
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "analysis":
             if self.database is None:
                 raise Exception("No database file for analysis run.")
@@ -877,7 +973,7 @@ class ModelBase(object):
         # import the gas model and set the initial conditions
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         if self.use_icdb:
             gas.TP = get_ics_time(self.__class__.__name__+"_plug_flow_reactor")
         else:
@@ -935,16 +1031,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # advance the simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            # if self.verbose:
-            #     print(f"Integrating {self.__class__.__name__} to {self.sstime} seconds")
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "plot":
             # create plot categories
             products = []
@@ -1026,7 +1114,7 @@ class ModelBase(object):
         # import the gas model and set the initial conditions
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         if self.use_icdb:
             gas.TP = get_ics_time(self.__class__.__name__+"_well_stirred_reactor")
         else:
@@ -1063,16 +1151,8 @@ class ModelBase(object):
             sid = 0
         # advance the simulation
         # try to run simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            # if self.verbose:
-            #     print(f"Integrating {self.__class__.__name__} to {self.sstime} seconds")
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "plot":
             # create plot categories
             products = []
@@ -1166,7 +1246,7 @@ class ModelBase(object):
         # feed, so composition comes from fuel alone (no equivalence ratio)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         gas.TPX = self.options.get("T"), self.options.get("P"), self.fuel
         # create a new constant-pressure reactor
         r = ct.IdealGasConstPressureMoleReactor(gas) if self.moles else ct.IdealGasConstPressureReactor(gas)
@@ -1205,14 +1285,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # advance the simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "plot":
             # gas species to track: fuel + key pyrolysis/deposition markers
             fuels = [f.split(":")[0].strip() for f in self.fuel.split(",")]
@@ -1311,7 +1385,7 @@ class ModelBase(object):
         MDOT_NH3 = 2.0e-5  # kg/s -> ~80 ms cracker residence at 900 K
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         # stoichiometric air-to-NH3 mass ratio from mechanism MWs (phi scales)
         mw = {s: float(gas.molecular_weights[gas.species_index(s)]) for s in ("NH3", "O2", "N2")}
         mdot_air = 0.75 * (mw["O2"] + 3.76 * mw["N2"]) / mw["NH3"] * MDOT_NH3 / self.phi
@@ -1368,14 +1442,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # advance the simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "plot":
             # cracked fraction from cracker mole fractions (pure-NH3 feed CSTR)
             def conversion():
@@ -1458,7 +1526,7 @@ class ModelBase(object):
         A = kwargs.get("area", 2.5)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         gas.TP = self.options.get("T"), self.options.get("P")
         gas.set_equivalence_ratio(self.phi, self.fuel, self.air)
         r = ct.IdealGasConstPressureMoleReactor(gas) if self.moles else ct.IdealGasConstPressureReactor(gas)
@@ -1488,14 +1556,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # advance the simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "plot":
             fuel_name = self.fuel.split(":")[0].strip()
             products = [p for p in ["CO2(2)", "H2O(3)", "CO(5)", "CO2", "H2O", "CO"] if p in gas.species_names]
@@ -1607,7 +1669,7 @@ class ModelBase(object):
         mdot_recycle = egr_ratio * mdot_fresh / (1.0 - egr_ratio) if (n_stages > 1 and egr_ratio > 0.0) else 0.0
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         gas.TP = self.options.get("T"), self.options.get("P")
         gas.set_equivalence_ratio(self.phi, self.fuel, self.air)
         fresh_res = ct.Reservoir(gas)
@@ -1672,14 +1734,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # advance the simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "plot":
             fuel_name = self.fuel.split(":")[0].strip()
             def sample():
@@ -1740,7 +1796,7 @@ class ModelBase(object):
         # Create inlet to the combustor at atmospheric conditions
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas1 = ct.Solution(self.model, self.gphase)
+            gas1 = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         if self.use_icdb:
             gas1.TP = get_ics_time(self.__class__.__name__+"_network_combustor_exhaust")
         else:
@@ -1796,16 +1852,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # try to run simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            # if self.verbose:
-            #     print(f"Integrating {self.__class__.__name__} to {self.sstime} seconds")
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "analysis":
             if self.database is None:
                 raise Exception("No database file for analysis run.")
@@ -1891,7 +1939,7 @@ class ModelBase(object):
         # import the gas model and set the initial conditions
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         if self.use_icdb:
             gas.TP = get_ics_time(self.__class__.__name__+"_plug_flow_reactor")
         else:
@@ -1952,8 +2000,11 @@ class ModelBase(object):
         if self.runtype == "steady":
             pass
         elif self.runtype == "performance":
-            for i in range(100):
-                r.jacobian
+            # not a network integration, but the same rule applies: time the
+            # repeated Jacobian evaluations, not the phase/reactor setup
+            with self.timed_integration():
+                for i in range(100):
+                    r.jacobian
         elif self.runtype == "plot":
             pass
         elif self.runtype == "analysis":
@@ -1998,7 +2049,7 @@ class ModelBase(object):
         # create phase objects
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         if self.use_icdb:
             gas.TP = get_ics_time(self.__class__.__name__+"_plug_flow_reactor")
         else:
@@ -2073,16 +2124,8 @@ class ModelBase(object):
             stats_keys = ["id",] + self.get_stats_keys()
             sid = 0
         # advance the simulation
-        if self.runtype == "steady":
-            self.net.advance_to_steady_state(atol=1e-6)
-        elif self.runtype == "performance":
-            # if self.verbose:
-            #     print(f"Integrating {self.__class__.__name__} to {self.sstime} seconds")
-            if self.runsteps != 0:
-                for i in range(self.runsteps):
-                    self.net.step()
-            else:
-                self.net.advance(self.sstime)
+        if self.runtype in ("steady", "performance"):
+            self.run_integration()
         elif self.runtype == "plot":
             # create plot categories
             r = reactors[0]
@@ -2174,7 +2217,7 @@ class ModelBase(object):
         # import the gas model and set the initial conditions
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         if self.use_icdb:
             gas.TP = get_ics_time(self.__class__.__name__+"_plug_flow_reactor")
         else:
@@ -2256,7 +2299,7 @@ class ModelBase(object):
         # import the gas model and set the initial conditions
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(self.model, self.gphase)
+            gas = ct.Solution(self.model, self.gphase, transport_model=self.transport_model)
         # Add surface if it exists
         if self.surface != "":
             with warnings.catch_warnings():
@@ -2273,7 +2316,8 @@ class ModelBase(object):
         curr_model = cls()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            gas = ct.Solution(curr_model.model, curr_model.gphase)
+            gas = ct.Solution(curr_model.model, curr_model.gphase,
+                              transport_model=curr_model.transport_model)
         print(cls.__name__)
         print(f"\nReactants: {curr_model.fuel}, {curr_model.air}, Phi: {curr_model.phi}")
         print(f"Gas phase: Species: {gas.n_species}, Reactions: {gas.n_reactions}")
