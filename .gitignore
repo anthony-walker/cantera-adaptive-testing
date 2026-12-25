@@ -156,3 +156,10 @@ dmypy.json
 scripts/surf-journal/figures/
 scripts/surf-journal/cvi_data_smoke/
 scripts/surf-journal/analysis-out/cache/
+
+# written by the aws/ campaign kit
+/logs/
+/results-*.zip
+/PROVENANCE.txt
+/MANIFEST.txt
+/uncommitted.patch
