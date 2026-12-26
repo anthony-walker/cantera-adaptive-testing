@@ -13,13 +13,13 @@ Order: the short campaigns first, then the size sweep and light-off runs, then
 one repeat of the expensive 3,800-34,000-variable network study from small to
 large, and finally its extra repeats. Whatever is cut off is the least essential.
 
-Settings (environment variables), SC_PROFILE=full / default budget plan:
-    SC_NRUNS=5 / 3               repeats for the ordinary campaigns
-    SC_MD_MAX_N=9 / 7            largest network size in the expensive study
-    SC_MD_REPS=3,2,1 / 1,1,1     its repeats for N<=4, N=5-6, N>=7
-    SC_LIGHTOFF_WALL_H=33 / 10   time budget of the dense light-off run
-    SC_MAX_HOURS=0 / 160         stop after this many hours in total (0: no cap)
-    SC_SKIP=stage,stage          stages to leave out
+Settings (environment variables, with defaults):
+    SC_NRUNS=3               repeats for the ordinary campaigns
+    SC_MD_MAX_N=7            largest network size in the expensive study
+    SC_MD_REPS=1,1,1         its repeats for N<=4, N=5-6, N>=7
+    SC_LIGHTOFF_WALL_H=10    time budget of the dense light-off run
+    SC_MAX_HOURS=160         stop after this many hours in total (0: no cap)
+    SC_SKIP=stage,stage      stages to leave out
 Raising a setting later and starting again only runs what is missing.
 """
 import json
@@ -33,21 +33,11 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "scripts", "surf-journal")
 LOGS = os.path.join(ROOT, "logs", "surf")
-PROFILES = {"full": dict(SC_NRUNS="5", SC_MD_MAX_N="9", SC_MD_REPS="3,2,1",
-                         SC_LIGHTOFF_WALL_H="33", SC_MAX_HOURS="0"),
-            "budget": dict(SC_NRUNS="3", SC_MD_MAX_N="7", SC_MD_REPS="1,1,1",
-                           SC_LIGHTOFF_WALL_H="10", SC_MAX_HOURS="160")}
-
-
-def setting(name):
-    return os.environ.get(name, PROFILES[os.environ.get("SC_PROFILE", "budget")][name])
-
-
-NRUNS = int(setting("SC_NRUNS"))
-MD_MAX_N = int(setting("SC_MD_MAX_N"))
-MD_REPS = [int(x) for x in setting("SC_MD_REPS").split(",")]
-DENSE_WALL_H = float(setting("SC_LIGHTOFF_WALL_H"))
-MAX_HOURS = float(setting("SC_MAX_HOURS"))
+NRUNS = int(os.environ.get("SC_NRUNS", "3"))
+MD_MAX_N = int(os.environ.get("SC_MD_MAX_N", "7"))
+MD_REPS = [int(x) for x in os.environ.get("SC_MD_REPS", "1,1,1").split(",")]
+DENSE_WALL_H = float(os.environ.get("SC_LIGHTOFF_WALL_H", "10"))
+MAX_HOURS = float(os.environ.get("SC_MAX_HOURS", "160"))
 SKIP = set(filter(None, os.environ.get("SC_SKIP", "").split(",")))
 ALL_LEVELS = ["mass", "exclude", "flow", "flow-comp", "flow-comp-pcomp"]
 PROXIES = {"butane": "Butane:PlatinumSmall", "isooctane": "IsoOctane:PlatinumSmall",
