@@ -35,10 +35,15 @@ Results are packed into `results-surf.zip` at the end, or any time with
 ## Options
 
 `python aws/run.py plan` lists the stages in order. The large recycle network is most
-of the cost, so it runs one repeat of everything first and extra repeats last.
+of the cost, so it comes last: one repeat of everything, then extra repeats.
 
-- `SC_MD_REPS=3,2,1`: large-network repeats for N<=4, N=5-6, N>=7.
-- `SC_LIGHTOFF_WALL_H=33`: budget for the dense light-off run, which never finishes.
-- `SC_SKIP=egr_md_repeats,lightoff_dense`: leave stages out.
+The default is a budget plan: 3 repeats, the large network up to N=7 with one repeat,
+10 h for the dense light-off run, and a 160 h cap on the whole campaign. The size
+sweep still reaches N=10. `export SC_PROFILE=full` before starting gives 5 repeats,
+N=9, 33 h and no cap.
+
+Individual settings (`SC_NRUNS`, `SC_MD_MAX_N`, `SC_MD_REPS`, `SC_LIGHTOFF_WALL_H`,
+`SC_MAX_HOURS`, `SC_SKIP`) are described at the top of `aws/run.py`. Raising one
+later and starting again runs only what is missing.
 
 `logs/surf/machine.csv` records load and stolen CPU time each minute.

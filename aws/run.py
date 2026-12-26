@@ -9,18 +9,22 @@ directories, so stopping and restarting resumes where it left off.
     python aws/run.py run       # run / resume everything
     python aws/run.py status
 
-Order: the short campaigns first, then ONE repeat of the entire expensive
-10,000-37,000-variable network study, so every figure has data early; extra
-repeats of the expensive cells come last and can be cut off if money runs out.
+Order: the short campaigns first, then the size sweep and light-off runs, then
+one repeat of the expensive 3,800-34,000-variable network study from small to
+large, and finally its extra repeats. Whatever is cut off is the least essential.
 
-Settings (environment variables):
-    SC_NRUNS=5             repeats for the ordinary campaigns
-    SC_MD_REPS=3,2,1       network repeats for N<=4, N=5-6, N>=7
-    SC_LIGHTOFF_WALL_H=33  time budget of the dense 10-reactor light-off run
-    SC_SKIP=stage,stage    stages to leave out
+Settings (environment variables), SC_PROFILE=full / default budget plan:
+    SC_NRUNS=5 / 3               repeats for the ordinary campaigns
+    SC_MD_MAX_N=9 / 7            largest network size in the expensive study
+    SC_MD_REPS=3,2,1 / 1,1,1     its repeats for N<=4, N=5-6, N>=7
+    SC_LIGHTOFF_WALL_H=33 / 10   time budget of the dense light-off run
+    SC_MAX_HOURS=0 / 160         stop after this many hours in total (0: no cap)
+    SC_SKIP=stage,stage          stages to leave out
+Raising a setting later and starting again only runs what is missing.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -29,25 +33,47 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "scripts", "surf-journal")
 LOGS = os.path.join(ROOT, "logs", "surf")
-NRUNS = int(os.environ.get("SC_NRUNS", "5"))
-MD_REPS = [int(x) for x in os.environ.get("SC_MD_REPS", "3,2,1").split(",")]
-DENSE_WALL_H = float(os.environ.get("SC_LIGHTOFF_WALL_H", "33"))
+PROFILES = {"full": dict(SC_NRUNS="5", SC_MD_MAX_N="9", SC_MD_REPS="3,2,1",
+                         SC_LIGHTOFF_WALL_H="33", SC_MAX_HOURS="0"),
+            "budget": dict(SC_NRUNS="3", SC_MD_MAX_N="7", SC_MD_REPS="1,1,1",
+                           SC_LIGHTOFF_WALL_H="10", SC_MAX_HOURS="160")}
+
+
+def setting(name):
+    return os.environ.get(name, PROFILES[os.environ.get("SC_PROFILE", "budget")][name])
+
+
+NRUNS = int(setting("SC_NRUNS"))
+MD_MAX_N = int(setting("SC_MD_MAX_N"))
+MD_REPS = [int(x) for x in setting("SC_MD_REPS").split(",")]
+DENSE_WALL_H = float(setting("SC_LIGHTOFF_WALL_H"))
+MAX_HOURS = float(setting("SC_MAX_HOURS"))
 SKIP = set(filter(None, os.environ.get("SC_SKIP", "").split(",")))
 ALL_LEVELS = ["mass", "exclude", "flow", "flow-comp", "flow-comp-pcomp"]
 PROXIES = {"butane": "Butane:PlatinumSmall", "isooctane": "IsoOctane:PlatinumSmall",
            "decane": "Decane1468:PlatinumSmall"}
 PROXY_STAGES = [1, 2, 3, 4, 5, 6]
 
-# stage -> hours measured on the reference Mac (M-series, one thread)
-STAGES = [("approx", 0.2), ("perf", 6.4), ("perf_nosurf", 6.2), ("connector", 1.6),
-          ("param", 6.8), ("egr_butane", 0.5), ("egr_isooctane", 10.2),
-          ("lightoff_precon", 1.5), ("sweep", 12.0), ("egr_md_first", 110.0),
-          ("egr_decane", 28.0), ("lightoff_dense", DENSE_WALL_H),
-          ("egr_md_repeats", 57.0)]
+# Hours for one repeat of the expensive study at N=1..9 (both flow settings),
+# measured on the reference Mac: direct baseline, then composition levels.
+MD_HOURS = [0.2, 2.6, 5.2, 8.6, 6.0, 11.8, 16.1, 24.7, 33.0]
 
 
 def md_reps(n):
     return MD_REPS[0] if n <= 4 else MD_REPS[1] if n <= 6 else MD_REPS[2]
+
+
+def md_repeat_hours():
+    return sum(h * (md_reps(n) - 1) for n, h in enumerate(MD_HOURS[:MD_MAX_N], 1))
+
+
+# stage -> hours measured on the reference Mac (M-series, one thread)
+_r = NRUNS / 5
+STAGES = [("approx", 0.2 * _r), ("perf", 6.4 * _r), ("perf_nosurf", 6.2 * _r),
+          ("connector", 1.6 * _r), ("param", 6.8 * _r), ("egr_butane", 0.5 * _r),
+          ("egr_isooctane", 10.2 * _r), ("lightoff_precon", 1.5), ("sweep", 12.0),
+          ("egr_decane", 28.0 * _r), ("lightoff_dense", DENSE_WALL_H),
+          ("egr_md_first", sum(MD_HOURS[:MD_MAX_N])), ("egr_md_repeats", md_repeat_hours())]
 
 
 def md_plan(first):
@@ -55,10 +81,10 @@ def md_plan(first):
 
     Composition-carrying levels are run to N=4, where they overtake the direct
     solver; beyond that they exceed practical memory, so only the neglect-all
-    setting and the direct baseline continue to N=9.
+    setting and the direct baseline continue to larger N.
     """
     plan = []
-    for n in range(1, 10):
+    for n in range(1, MD_MAX_N + 1):
         labels = ALL_LEVELS if n <= 4 else ["mass", "exclude"]
         if first:
             plan.append(([n], labels, 1))
@@ -145,6 +171,62 @@ def done_file(stage):
     return os.path.join(LOGS, stage + ".done")
 
 
+def signature(stage):
+    """Settings that decide how much work a stage is; raising one reopens it."""
+    if stage.startswith("egr_md"):
+        return f"{stage} N<={MD_MAX_N} reps={MD_REPS} nruns={NRUNS}"
+    if stage.startswith("lightoff") or stage == "sweep":
+        return stage
+    return f"{stage} nruns={NRUNS}"
+
+
+def is_done(stage):
+    try:
+        return open(done_file(stage)).read().strip() == signature(stage)
+    except OSError:
+        return False
+
+
+def hours_used():
+    try:
+        return float(open(os.path.join(LOGS, "hours_used")).read())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def add_hours(h):
+    path, total = os.path.join(LOGS, "hours_used"), hours_used() + h
+    with open(path + ".tmp", "w") as f:
+        f.write(f"{total:.4f}\n")
+    os.replace(path + ".tmp", path)
+
+
+class OutOfTime(Exception):
+    pass
+
+
+def call(cmd, env, out):
+    """Run one driver, charging its time against SC_MAX_HOURS as it goes so a
+    reboot does not reset the count, and stopping it (and its children) at the cap."""
+    p = subprocess.Popen(cmd, cwd=WORK, env=env, stdout=out, stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    last = time.time()
+    while True:
+        try:
+            rc = p.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            rc = None
+        now = time.time()
+        add_hours((now - last) / 3600)
+        last = now
+        if rc is not None:
+            return rc
+        if MAX_HOURS and hours_used() >= MAX_HOURS:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            raise OutOfTime
+
+
 def run_stage(stage):
     log = os.path.join(LOGS, stage + ".log")
     t0 = time.time()
@@ -157,8 +239,7 @@ def run_stage(stage):
             if item is None:
                 continue                      # already complete
             cmd, env = item
-            rc = subprocess.run(cmd, cwd=WORK, env=env, stdout=f,
-                                stderr=subprocess.STDOUT).returncode
+            rc = call(cmd, env, f)
             ok = ok and rc == 0
     with open(log) as f:
         f.seek(start)
@@ -168,7 +249,7 @@ def run_stage(stage):
            if "FAILED" in l or "MEMORY-CAPPED" in l or "Traceback" in l]
     ok = ok and not bad
     if ok:
-        open(done_file(stage), "w").write(time.strftime("%F %T\n"))
+        open(done_file(stage), "w").write(signature(stage) + "\n")
     return ok, (time.time() - t0) / 3600, bad
 
 
@@ -180,11 +261,19 @@ def run():
     threading.Thread(target=monitor, args=(stop,), daemon=True).start()
     failures = 0
     for stage, _ in STAGES:
-        if stage in SKIP or os.path.exists(done_file(stage)):
+        if stage in SKIP or is_done(stage):
             print(f"[{stage}] {'skipped by SC_SKIP' if stage in SKIP else 'already done'}")
             continue
         print(f"[{time.strftime('%F %T')}] {stage} started")
-        ok, hours, bad = run_stage(stage)
+        try:
+            if MAX_HOURS and hours_used() >= MAX_HOURS:
+                raise OutOfTime
+            ok, hours, bad = run_stage(stage)
+        except OutOfTime:
+            print(f"[{time.strftime('%F %T')}] STOPPED at the {MAX_HOURS:g} h cap during {stage}; "
+                  "raise SC_MAX_HOURS to continue")
+            stop.set()
+            return 3
         failures += not ok
         print(f"[{time.strftime('%F %T')}] {stage} {'ok' if ok else 'INCOMPLETE'} ({hours:.2f} h)")
         for line in bad[:10]:
@@ -232,13 +321,15 @@ def speed(ok):
         hours = sum(h for s, h in STAGES if s not in SKIP and s != "lightoff_dense") * ratio
         hours += 0 if "lightoff_dense" in SKIP else fixed
         print(f"\ndense solve takes {ratio:.2f}x the Mac's time -> roughly {hours:.0f} h "
-              f"({hours / 24:.1f} days) for the whole campaign")
+              f"({hours / 24:.1f} days) for the whole campaign"
+              + (f"; it will stop at the {MAX_HOURS:g} h cap" if 0 < MAX_HOURS < hours else ""))
 
 
 def status():
+    print(f"{hours_used():.1f} h used" + (f" of {MAX_HOURS:g}" if MAX_HOURS else ""))
     for stage, _ in STAGES:
         log = os.path.join(LOGS, stage + ".log")
-        state = ("skipped" if stage in SKIP else "done" if os.path.exists(done_file(stage))
+        state = ("skipped" if stage in SKIP else "done" if is_done(stage)
                  else "started" if os.path.exists(log) else "waiting")
         last = ""
         if state == "started":
