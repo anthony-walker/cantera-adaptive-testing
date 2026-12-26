@@ -5,7 +5,7 @@ set -uo pipefail     # no -e: one missing input must not block the rest
 source "$(dirname "${BASH_SOURCE[0]}")/config.sh"
 sc_activate
 cd "$SC_ROOT"; mkdir -p logs
-{ echo "commit: $(git rev-parse HEAD)"; echo "cantera: $SC_CANTERA_REPO $SC_CANTERA_COMMIT"
+{ echo "commit: $(git rev-parse HEAD)"; echo "cantera: $SC_CANTERA_COMMIT"
   echo "--- local changes"; git status --short -uno; } > PROVENANCE.txt
 git diff HEAD -- '*.py' '*.sh' > uncommitted.patch
 PROBLEMS=0

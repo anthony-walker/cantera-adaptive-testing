@@ -23,6 +23,16 @@ for p in pools:
 if not any(p["internal_api"] == "openblas" for p in pools):
     errors.append("OpenBLAS is not loaded")
 
+if sys.platform.startswith("linux"):
+    # without LAPACK, SUNDIALS uses its slow built-in dense solver and the
+    # direct-solver timings would not be comparable
+    import glob
+    import subprocess
+    libs = "".join(subprocess.run(["ldd", f], capture_output=True, text=True).stdout
+                   for f in glob.glob(os.path.join(os.path.dirname(ct.__file__), "*.so")))
+    if not any(x in libs for x in ("openblas", "lapack", "mkl")):
+        errors.append("Cantera is not linked to OpenBLAS/LAPACK")
+
 if kind == "surf":
     from cantera_adaptive_testing import pinning
     errors += pinning.verify()
