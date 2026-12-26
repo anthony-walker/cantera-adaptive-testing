@@ -8,11 +8,20 @@ errors, warnings = [], []
 import cantera as ct
 import threadpoolctl
 
-want = os.environ["SC_CANTERA_COMMIT"][:7]
-commit = getattr(ct, "__git_commit__", "?")
-print("cantera", ct.__version__, commit)
-if not commit.startswith(want):
-    errors.append(f"cantera commit {commit} is not {want}")
+print("cantera", ct.__version__, getattr(ct, "__git_commit__", "?"))
+if not ct.__version__.startswith("4."):
+    errors.append(f"Cantera {ct.__version__} found; these scripts need 4.0")
+else:
+    # Test for the ILUT fill-factor fix itself, so any branch that has it passes:
+    # without it the default fill factor is never set to half the system size.
+    _gas = ct.Solution("h2o2.yaml")
+    _net = ct.ReactorNet([ct.IdealGasMoleReactor(_gas)])
+    _net.preconditioner = _precon = ct.AdaptivePreconditioner()
+    _net.initialize()
+    _fill = _precon.ilut_fill_factor
+    if _fill != _net.n_vars // 2:
+        errors.append(f"this Cantera lacks the ILUT fill-factor fix (fill factor {_fill}, "
+                      f"expected {_net.n_vars // 2})")
 
 pools = threadpoolctl.threadpool_info()
 for p in pools:

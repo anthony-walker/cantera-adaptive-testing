@@ -1,8 +1,5 @@
 # Settings for this campaign kit. Sourced, not run.
 export SC_ENV_NAME="${SC_ENV_NAME:-cantera}"     # conda environment in the AMI
-# Solver commit the campaign needs (ILUT fill-factor fix): branch adapt-fix of
-# github.com/anthony-walker/cantera, not in upstream Cantera.
-export SC_CANTERA_COMMIT="de1bdc9e4"
 # One numerical thread per process. Do not change.
 export SC_NUM_THREADS=1
 for _v in OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS BLIS_NUM_THREADS NUMEXPR_NUM_THREADS; do
