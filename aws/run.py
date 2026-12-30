@@ -11,7 +11,7 @@ directories, so stopping and restarting resumes where it left off.
 
 Order: the short campaigns first, then the size sweep and light-off runs, then
 one repeat of the expensive 3,800-34,000-variable network study from small to
-large, and finally its extra repeats. Whatever is cut off is the least essential.
+large, then its extra repeats, and finally the short surface-cost study.
 
 Settings (environment variables, with defaults):
     SC_NRUNS=3               repeats for the ordinary campaigns
@@ -63,7 +63,8 @@ STAGES = [("approx", 0.2 * _r), ("perf", 6.4 * _r), ("perf_nosurf", 6.2 * _r),
           ("connector", 1.6 * _r), ("param", 6.8 * _r), ("egr_butane", 0.5 * _r),
           ("egr_isooctane", 10.2 * _r), ("lightoff_precon", 1.5), ("sweep", 12.0),
           ("egr_decane", 28.0 * _r), ("lightoff_dense", DENSE_WALL_H),
-          ("egr_md_first", sum(MD_HOURS[:MD_MAX_N])), ("egr_md_repeats", md_repeat_hours())]
+          ("egr_md_first", sum(MD_HOURS[:MD_MAX_N])), ("egr_md_repeats", md_repeat_hours()),
+          ("surface_cost", 0.7)]
 
 
 def md_plan(first):
@@ -124,6 +125,8 @@ def commands(stage):
         f = {"approx": "approx_ctdev.py", "perf": "perf_ctdev.py",
              "perf_nosurf": "perf_ctdev_nosurf.py", "param": "param_ctdev.py"}[stage]
         return [drv(f, "run", n)]
+    if stage == "surface_cost":               # counts, not timings: always 5 repeats
+        return [drv("surface_cost.py", "run", "5")]
     if stage == "connector":
         return [([sys.executable, "-c",
                   f"import connector; connector.run_production({NRUNS})"], dict(os.environ))]
@@ -165,7 +168,7 @@ def signature(stage):
     """Settings that decide how much work a stage is; raising one reopens it."""
     if stage.startswith("egr_md"):
         return f"{stage} N<={MD_MAX_N} reps={MD_REPS} nruns={NRUNS}"
-    if stage.startswith("lightoff") or stage == "sweep":
+    if stage.startswith("lightoff") or stage in ("sweep", "surface_cost"):
         return stage
     return f"{stage} nruns={NRUNS}"
 

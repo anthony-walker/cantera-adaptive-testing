@@ -18,7 +18,7 @@ step() { echo "--- $*"; "$@" || { echo "PROBLEM: $*"; PROBLEMS=$((PROBLEMS+1)); 
 } > MANIFEST.txt 2>&1
 
 cd "$SC_ROOT/scripts/surf-journal"; mkdir -p figures
-for d in perf_ctdev perf_ctdev_nosurf approx_ctdev connector connector_egr param_ctdev; do step python $d.py combine; done
+for d in perf_ctdev perf_ctdev_nosurf approx_ctdev connector connector_egr param_ctdev surface_cost; do step python $d.py combine; done
 for m in Butane IsoOctane Decane1468; do step env CONNECTOR_EGR_MODEL=$m:PlatinumSmall python connector_egr.py combine; done
 for f in wsr_figures approx_figures connector_recycle_figures; do step python $f.py; done
 step python param_ctdev.py figures
