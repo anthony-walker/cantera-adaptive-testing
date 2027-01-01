@@ -65,7 +65,7 @@ STAGES = [("approx", 0.2 * _r), ("perf", 6.4 * _r), ("perf_nosurf", 6.2 * _r),
           ("egr_isooctane", 10.2 * _r), ("lightoff_precon", 1.5), ("sweep", 12.0),
           ("egr_decane", 28.0 * _r), ("lightoff_dense", DENSE_WALL_H),
           ("egr_md_first", sum(MD_HOURS[:MD_MAX_N])), ("egr_md_repeats", md_repeat_hours()),
-          ("surface_cost", 0.7), ("conditioning", 0.5)]
+          ("surface_cost", 0.7), ("conditioning", 0.9)]
 
 
 def md_plan(first):
@@ -171,7 +171,9 @@ def signature(stage):
     """Settings that decide how much work a stage is; raising one reopens it."""
     if stage.startswith("egr_md"):
         return f"{stage} N<={MD_MAX_N} reps={MD_REPS} nruns={NRUNS}"
-    if stage.startswith("lightoff") or stage in ("sweep", "surface_cost", "conditioning"):
+    if stage == "conditioning":               # reopened when its after-ignition case was added
+        return "conditioning with after-ignition"
+    if stage.startswith("lightoff") or stage in ("sweep", "surface_cost"):
         return stage
     return f"{stage} nruns={NRUNS}"
 

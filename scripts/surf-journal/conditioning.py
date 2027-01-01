@@ -8,19 +8,22 @@ the solution ignites, forms the matrix the solver actually faces:
 
 both scaled by the solver's error weights, with gamma = step size x BDF
 coefficient. cond(A) is the difficulty of the system; cond(P^-1 A) is what is
-left of it after preconditioning. Four kinds of case, with one JSON file each:
+left of it after preconditioning. Five kinds of case, with one JSON file each:
 
     time     wall time of every step, for both solvers (no matrices formed)
     probe    the condition numbers at up to 30 steps in each phase of the same run
     variant  preconditioners that include more terms (third-body, fall-off),
              with and without the surface: does a more exact one converge faster?
     noprec   GMRES without a preconditioner, stopped after a fixed wall time
+    after    GMRES with and without the preconditioner, both continued from the
+             same state just after ignition. The noprec runs stop at a different
+             stage for each model, so only this case compares across models.
 
 Condition numbers are compared before, during and after ignition, never at one
 end time, because models are at different stages of the reaction at a given time.
 
     python conditioning.py run [nrepeats] [model,model]    # resumable
-    python conditioning.py combine       # conditioning_data/{phases,variants,noprec}.csv
+    python conditioning.py combine       # conditioning_data/{phases,variants,noprec,after}.csv
     python conditioning.py figures       # figures/conditioning.pdf
 """
 import csv
@@ -44,13 +47,17 @@ SOLVERS = {"direct": dict(preconditioned=False, moles=False),
            "precon": dict(preconditioned=True, threshold=0.0)}
 NPROBES = 30                                    # per phase
 NOPREC_WALL = 60.0                              # s
+AFTER_WALL = 120.0                              # s
+AFTER_START = 1.2                               # ignition times
+RESTART_STEP = 1e-12                            # s, step limit after a solver failure
 BETA = [1, 1, 2/3, 6/11, 12/25, 60/137]         # BDF coefficient by order
 STATS = ["steps", "err_test_fails", "nonlinear_iters", "nonlinear_conv_fails",
          "jac_evals", "lin_iters", "lin_conv_fails", "lin_solve_setups", "prec_evals"]
 PHASES = ["before", "during", "after"]
 LABELS = {"Hydrogen": "Hydrogen", "GRI": "GRI-Mech 3.0", "A2": "A2", "C5": "C5",
-          "JetA": "Jet A with NOx", "Butane": "Butane", "TwoButonane": "2-Butanone",
-          "IsoButene": "Isobutene", "NHeptane": "n-Heptane", "IsoOctane": "Isooctane"}
+          "JetA": r"Jet A with NO$_x$", "Butane": "Butane", "TwoButonane": "2-Butanone",
+          "IsoButene": "Isobutene", "NHeptane": r"$n$-Heptane", "IsoOctane": "Isooctane"}
+OFFSETS = {"C5": (-9, 2), "Butane": (-9, 2), "TwoButonane": (-9, 2), "NHeptane": (9, -14)}
 
 
 def simulate(model, surf, solver, integrate, unpreconditioned=False, **extra):
@@ -138,6 +145,82 @@ def limited(net):
                 final=counts(net), error=error)
 
 
+def advance(net, budget):
+    """Integrate to the end time or the wall budget, about two records a second.
+
+    Without a preconditioner the solver can fail outright. It is then restarted
+    from where it stopped, with its first 50 steps limited to RESTART_STEP.
+    """
+    t, wall, steps = [net.time], [0.0], [0]
+    total, n, fails, since = np.zeros(len(STATS), int), 0, 0, None
+    start = time.perf_counter()
+    while net.time < ENDTIME and time.perf_counter() - start < budget:
+        try:
+            net.step()
+        except Exception:
+            fails += 1
+            if fails > 1000:
+                break
+            total += counts(net)
+            net.initial_time = net.time
+            net.max_time_step = RESTART_STEP
+            net.initialize()
+            since = 0
+            continue
+        n += 1
+        if since is not None:
+            since += 1
+            if since == 50:
+                net.max_time_step = ENDTIME
+                since = None
+        if time.perf_counter() - start - wall[-1] > 0.5:
+            t.append(net.time)
+            wall.append(time.perf_counter() - start)
+            steps.append(n)
+    t.append(net.time)
+    wall.append(time.perf_counter() - start)
+    steps.append(n)
+    return dict(n_vars=net.n_vars, t=t, wall=wall, steps=steps, failures=fails,
+                final=(total + counts(net)).tolist())
+
+
+def continued(model, surf, t_start, nrepeats):
+    """Continue from the state at t_start with and without the preconditioner.
+    Both go through a new network, so both pay the same restart."""
+    state = {}
+
+    def reach(net):
+        while net.time < t_start:
+            net.step()
+        r = net.reactors[0]
+        state.update(t=net.time, TDY=[np.array(x) for x in r.phase.TDY], V=r.volume,
+                     coverages=np.array(r.surfaces[0].phase.coverages),
+                     y=np.array(net.get_state()))
+        return dict(ok=True)
+
+    def resume(net):
+        r = net.reactors[0]
+        r.phase.TDY = state["TDY"]
+        r.volume = state["V"]
+        r.surfaces[0].phase.coverages = state["coverages"]
+        net.initial_time = state["t"]
+        net.initialize()
+        w = net.rtol * np.abs(state["y"]) + net.atol
+        if np.max(np.abs(net.get_state() - state["y"]) / w) > 0.1:
+            raise RuntimeError("the restarted state differs from the saved one")
+        return advance(net, AFTER_WALL)
+
+    simulate(model, surf, "precon", reach)
+    out = dict(precon=[simulate(model, surf, "precon", resume) for _ in range(nrepeats)],
+               noprec=simulate(model, surf, "precon", resume, unpreconditioned=True))
+    evals = STATS.index("prec_evals")
+    if not all(out["precon"]) or not out["noprec"]:
+        return {}
+    if out["noprec"]["final"][evals] or not out["precon"][0]["final"][evals]:
+        raise RuntimeError("the preconditioner was not switched as intended")
+    return out
+
+
 def path(*parts):
     return os.path.join(direc, "_".join(parts) + ".json")
 
@@ -147,12 +230,12 @@ def load(p):
         return json.load(f)
 
 
-def cell(p, *args, **kw):
+def cell(p, *args, func=simulate, **kw):
     """Run one case unless its file exists; a failure is logged, not fatal."""
     if os.path.exists(p):
         return True
     try:
-        out = simulate(*args, **kw)
+        out = func(*args, **kw)
         if not out:
             raise RuntimeError("integration did not run")
     except Exception as e:
@@ -184,6 +267,10 @@ def run(nrepeats, chosen=None):
                 print(f"FAILED {os.path.basename(p)}: probing changed the solver's path")
                 ok = False
         ok &= cell(path(model, "noprec"), model, surf, "precon", limited, unpreconditioned=True)
+        if os.path.exists(path(model, "precon", "time0")):
+            t_ig = ignition(load(path(model, "precon", "time0")))
+            ok &= cell(path(model, "after"), model, surf, AFTER_START * t_ig, nrepeats,
+                       func=continued)
     for model in VARIANT_MODELS:
         if chosen and model not in chosen:
             continue
@@ -260,6 +347,27 @@ def phases():
             for solver in SOLVERS for row in summarize(model, solver) or []]
 
 
+def continued_summary(model):
+    """Speed-up from preconditioning after ignition, as a ratio of the simulated
+    time covered per second of wall time; most unpreconditioned runs never finish."""
+    nan = dict.fromkeys(("cond_A", "cond_PA", "speedup"), np.nan)
+    if not os.path.exists(path(model, "after")) or not (rows := summarize(model, "precon")):
+        return nan
+    d = load(path(model, "after"))
+    rate = lambda r: (r["t"][-1] - r["t"][0]) / r["wall"][-1]
+    step = lambda r: (r["t"][-1] - r["t"][0]) / r["steps"][-1]
+    fast, slow = np.median([rate(r) for r in d["precon"]]), d["noprec"]
+    # spread of the slow rate over fifths of its run, as a measure of steadiness
+    q = np.linspace(0, len(slow["t"]) - 1, 6).astype(int)
+    fifths = np.diff(np.array(slow["t"])[q]) / np.maximum(np.diff(np.array(slow["wall"])[q]), 1e-12)
+    fifths = fifths[fifths > 0]
+    return dict(cond_A=rows[2]["cond_A"], cond_PA=rows[2]["cond_PA"], speedup=fast / rate(slow),
+                speedup_low=fast / fifths.max(), speedup_high=fast / fifths.min(),
+                step_ratio=step(d["precon"][0]) / step(slow), covered=slow["t"][-1] - slow["t"][0],
+                wall=slow["wall"][-1], failures=slow["failures"],
+                finished=slow["t"][-1] >= ENDTIME, **dict(zip(STATS, slow["final"])))
+
+
 def combine():
     rows = phases()
     if not rows:
@@ -276,6 +384,8 @@ def combine():
             out.append(dict(model=model, n_vars=r["n_vars"], reached=r["reached"],
                             wall=r["wall"], **dict(zip(STATS, r["final"])), error=r["error"]))
     write("noprec.csv", out)
+    write("after.csv", [dict(model=model, **continued_summary(model)) for model, _ in MODELS
+                        if os.path.exists(path(model, "after"))])
 
 
 def figures():
@@ -294,37 +404,39 @@ def figures():
                                          for s in SOLVERS)]
     if not shown:
         raise SystemExit("no complete models to plot")
-    fig, (a, b) = plt.subplots(1, 2, figsize=(12.5, 1.6 + 0.42 * max(len(shown), 7)),
-                               gridspec_kw=dict(width_ratios=[1.35, 1], wspace=0.32))
+    fig, (a, b) = plt.subplots(1, 2, figsize=(10, 1.2 + 0.34 * max(len(shown), 7)),
+                               gridspec_kw=dict(width_ratios=[1.15, 1], wspace=0.36))
     y = np.arange(len(shown))
     before = [get(m, "precon", "after", "cond_A") for m in shown]
     left = [get(m, "precon", "after", "cond_PA") for m in shown]
     a.hlines(y, left, before, color="#c9c9c9", lw=3, zorder=1)
-    a.plot(before, y, "o", color=blue, ms=10, label="Without preconditioning")
-    a.plot(left, y, "D", color=orange, ms=9, label="With preconditioning")
+    a.plot(before, y, "o", color=blue, ms=10, label="No preconditioner")
+    a.plot(left, y, "D", color=orange, ms=9, label="Preconditioned")
     a.set_xscale("log")
     a.set_xlim(0.4, 10 * np.nanmax(before))
+    a.set_xticks(10.0 ** np.arange(0, np.log10(10 * np.nanmax(before)), 3))
     a.minorticks_off()
     a.set_yticks(y, [LABELS[m] for m in shown])
     a.set_xlabel("Condition number after ignition")
     a.grid(axis="x", color="#eeeeee")
-    for solver, color, mark, label, dx in (
-            ("direct", blue, "o", "Direct solver", -0.03),
-            ("precon", orange, "D", "Preconditioned solver", 0.03)):
-        R = np.array([[get(m, solver, p, "relative_cost") for p in PHASES] for m in shown])
-        mid = np.nanmedian(R, axis=0)
-        b.errorbar(np.arange(3) + dx, mid, yerr=[mid - np.nanmin(R, axis=0),
-                                                 np.nanmax(R, axis=0) - mid],
-                   color=color, marker=mark, ms=9, lw=2, capsize=4, label=label)
-    b.set_xticks(range(3), ["Before", "During", "After"])
-    b.set_xlim(-0.3, 2.3)
-    b.set_ylim(bottom=0)
-    b.set_xlabel("Ignition")
-    b.set_ylabel("Cost per step\n(relative to before ignition)")
-    b.grid(axis="y", color="#eeeeee")
-    for ax, tag, x in ((a, "(a)", -0.32), (b, "(b)", -0.2)):
-        ax.legend(frameon=False, ncol=2, loc="lower center", bbox_to_anchor=(0.47, 1.0),
-                  fontsize=12, columnspacing=1, handletextpad=0.4)
+    a.legend(frameon=False, ncol=2, loc="lower center", bbox_to_anchor=(0.5, 1.0),
+             fontsize=12, columnspacing=1, handletextpad=0.4)
+    gain = [continued_summary(m) for m in shown]
+    b.plot([g["cond_A"] for g in gain], [g["speedup"] for g in gain], "o", color=blue, ms=10)
+    for m, g in zip(shown, gain):
+        dx, dy = OFFSETS.get(m, (9, -4))
+        b.annotate(LABELS[m], (g["cond_A"], g["speedup"]), xytext=(dx, dy), fontsize=10.5,
+                   textcoords="offset points", ha="left" if dx > 0 else "right")
+    b.set_xscale("log")
+    b.set_yscale("log")
+    b.set_xlim(1e6, 1e18)
+    b.set_ylim(10, 1e6)
+    b.set_xticks([1e6, 1e9, 1e12, 1e15])
+    b.minorticks_off()
+    b.set_xlabel("Condition number after ignition")
+    b.set_ylabel("Speed-up of GMRES\nfrom preconditioning")
+    b.grid(color="#eeeeee")
+    for ax, tag, x in ((a, "(a)", -0.4), (b, "(b)", -0.27)):
         ax.set_title(tag, loc="left", x=x)
     os.makedirs("figures", exist_ok=True)
     fig.savefig("figures/conditioning.pdf", bbox_inches="tight")
