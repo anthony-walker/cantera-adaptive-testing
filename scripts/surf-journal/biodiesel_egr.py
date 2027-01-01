@@ -433,14 +433,15 @@ def paper_figures():
     fig, ax = plt.subplots(1, 1, figsize=(6, 4.5))
     ax.plot(common_n, speedup, "o-", color="#1baf7a", linewidth=2, markersize=6)
     ax.annotate(f"{speedup[0]:.1f}$\\times$", (common_n[0], speedup[0]),
-                textcoords="offset points", xytext=(8, 8), fontsize=13)
+                textcoords="offset points", xytext=(-3, 20), fontsize=13)
     ax.annotate(f"{speedup[-1]:.1f}$\\times$", (common_n[-1], speedup[-1]),
                 textcoords="offset points", xytext=(-45, 6), fontsize=13)
-    ax.set_ylim(top=560)  # headroom so the end-point annotation stays inside the axes
-    ax.set_xlabel("$N$ stages")
+    ax.set_xlim(0.3, SWEEP_MAX_N + 0.7)
+    ax.set_ylim(top=1.14 * max(speedup))  # headroom so the end-point annotation stays inside the axes
+    ax.set_xlabel("Number of reactors, $N$")
     # ratio direction (direct/precon.) is defined in the paper caption; the
     # full label is taller than the canvas at the global 16 pt font
-    ax.set_ylabel("Cost per step ratio")
+    ax.set_ylabel("Clocktime per time step\n(direct / precond.)")
     ax.set_xticks(range(1, SWEEP_MAX_N + 1))
     plt.tight_layout()
     plt.savefig("figures/biodiesel-scaling-speedup.pdf")
@@ -726,19 +727,29 @@ def physics_figures_n10():
 
     t_on, T_on = series(on, "T")
     t_off, T_off = series(off, "T")
-    fig, ax = plt.subplots(1, 1, figsize=(7.5, 5.5))
-    for i in range(N):
-        ax.plot(t_on, T_on[i], "-", color=colors10[i], linewidth=1.8, label=f"Stage {i+1}")
-        ax.plot(t_off, T_off[i], "--", color=colors10[i], linewidth=1.8)
-    ax.plot([], [], "k-", label="EGR on (0.20)")
-    ax.plot([], [], "k--", label="EGR off")
-    ax.set_xscale("log")
-    ax.set_xlim(1e-4, max(t_on[-1], t_off[-1]) * 1.05)
-    ax.set_xlabel("Time $[s]$")
-    ax.set_ylabel("Stage $T$ $[K]$")
-    ax.legend(fontsize=7.5, ncol=3, loc="upper left")
-    plt.tight_layout()
-    plt.savefig("figures/biodiesel-n10-lightoff-temperature.pdf")
+    # linear time, so equal ignition intervals look equal; the numbers on the
+    # curves replace a legend with one entry per reactor
+    with plt.rc_context({"font.size": 9}):
+        fig, ax = plt.subplots(1, 1, figsize=(5.2, 3.1), layout="constrained")
+        ms_on, ms_off = [1e3 * t for t in t_on], [1e3 * t for t in t_off]
+        ramp = plt.cm.Blues([0.95 - 0.055 * i for i in range(N)])
+        for i in range(N):
+            ax.plot(ms_off, T_off[i], "--", color=ramp[i], linewidth=0.9)
+            ax.plot(ms_on, T_on[i], "-", color=ramp[i], linewidth=1.5)
+            if i:       # label where the reactor passes 1500 K
+                k = next(k for k, T in enumerate(T_on[i]) if T > 1500)
+                ax.text(ms_on[k], 1500, str(i + 1), ha="center", va="center", fontsize=8,
+                        bbox=dict(facecolor="white", edgecolor="none", pad=1))
+        ax.text(6, 2790, "1", ha="center", va="center", fontsize=8)
+        ax.plot([], [], "-", color="0.25", linewidth=1.5, label="EGR ratio 0.2")
+        ax.plot([], [], "--", color="0.25", linewidth=0.9, label="No EGR")
+        ax.set_xlim(0, 1e3 * max(t_on[-1], t_off[-1]))
+        ax.set_ylim(400, 2900)
+        ax.set_xlabel("Time [ms]")
+        ax.set_ylabel("Reactor temperature [K]")
+        ax.spines[["top", "right"]].set_visible(False)
+        fig.legend(loc="outside upper center", ncol=2, frameon=False)
+        plt.savefig("figures/biodiesel-n10-lightoff-temperature.pdf")
     plt.close(fig)
 
     t_on, O_on = series(on, "o2")

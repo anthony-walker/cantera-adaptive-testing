@@ -58,7 +58,8 @@ PHASES = ["before", "during", "after"]
 LABELS = {"Hydrogen": "Hydrogen", "GRI": "GRI-Mech 3.0", "A2": "A2", "C5": "C5",
           "JetA": r"Jet A with NO$_x$", "Butane": "Butane", "TwoButonane": "2-Butanone",
           "IsoButene": "Isobutene", "NHeptane": r"$n$-Heptane", "IsoOctane": "Isooctane"}
-OFFSETS = {"C5": (-9, 2), "Butane": (-9, 2), "TwoButonane": (-9, 2), "NHeptane": (9, -14)}
+SPECIES = {"Hydrogen": 15, "GRI": 64, "A2": 130, "C5": 130, "JetA": 212, "Butane": 241,
+           "TwoButonane": 326, "IsoButene": 504, "NHeptane": 665, "IsoOctane": 885}
 
 
 def simulate(model, surf, solver, integrate, unpreconditioned=False, **extra):
@@ -402,60 +403,84 @@ def combine():
                         if os.path.exists(path(model, "after"))])
 
 
+def phase_speedups(model):
+    """Speed-up over the direct solver, and the ratio of direct to preconditioned
+    steps, before, during and after ignition."""
+    t_ig = ignition(load(path(model, "precon", "time0")))
+    edges = [0, 0.9 * t_ig, 1.1 * t_ig, ENDTIME]
+    wall, steps = {}, {}
+    for solver in SOLVERS:
+        runs = []
+        while os.path.exists(path(model, solver, f"time{len(runs)}")):
+            runs.append(load(path(model, solver, f"time{len(runs)}")))
+        t = [0, *runs[0]["t"]]
+        cost = np.min([r["wall"] for r in runs], axis=0)
+        wall[solver] = np.diff(np.interp(edges, t, [0, *np.cumsum(cost)]))
+        steps[solver] = np.diff(np.interp(edges, t, np.arange(len(t))))
+    return wall["direct"] / wall["precon"], steps["direct"] / steps["precon"]
+
+
 def figures():
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.colors import LinearSegmentedColormap
+    from scipy.stats import spearmanr
     plt.rcParams.update({"font.family": "serif", "mathtext.fontset": "cm", "font.size": 13,
                          "axes.spines.top": False, "axes.spines.right": False,
                          "axes.axisbelow": True})
-    blue, orange = "#2a78d6", "#eb6834"
-    rows = phases()
-    get = lambda model, solver, phase, k: next(
-        (r[k] for r in rows if (r["model"], r["solver"], r["phase"]) == (model, solver, phase)),
-        np.nan)
-    shown = [m for m, _ in MODELS if all(any(r["model"] == m and r["solver"] == s for r in rows)
-                                         for s in SOLVERS)]
+    shown, cond, gain, steps = [], [], [], []
+    for model, _ in MODELS:
+        rows = summarize(model, "precon")
+        if rows and os.path.exists(path(model, "direct", "time0")):
+            shown.append(model)
+            cond.append([r["cond_A"] for r in rows])
+            g, n = phase_speedups(model)
+            gain.append(g)
+            steps.append(n)
     if not shown:
         raise SystemExit("no complete models to plot")
-    fig, (a, b) = plt.subplots(1, 2, figsize=(10, 1.2 + 0.34 * max(len(shown), 7)),
-                               gridspec_kw=dict(width_ratios=[1.15, 1], wspace=0.36))
-    y = np.arange(len(shown))
-    before = [get(m, "precon", "after", "cond_A") for m in shown]
-    left = [get(m, "precon", "after", "cond_PA") for m in shown]
-    a.hlines(y, left, before, color="#c9c9c9", lw=3, zorder=1)
-    a.plot(before, y, "o", color=blue, ms=10, label="No preconditioner")
-    a.plot(left, y, "D", color=orange, ms=9, label="Preconditioned")
-    a.set_xscale("log")
-    a.set_xlim(0.4, 10 * np.nanmax(before))
-    a.set_xticks(10.0 ** np.arange(0, np.log10(10 * np.nanmax(before)), 3))
-    a.minorticks_off()
-    a.set_yticks(y, [LABELS[m] for m in shown])
-    a.set_xlabel("Condition number after ignition")
-    a.grid(axis="x", color="#eeeeee")
-    a.legend(frameon=False, ncol=2, loc="lower center", bbox_to_anchor=(0.5, 1.0),
-             fontsize=12, columnspacing=1, handletextpad=0.4)
-    gain = [continued_summary(m) for m in shown]
-    b.plot([g["cond_A"] for g in gain], [g["speedup"] for g in gain], "o", color=blue, ms=10)
-    for m, g in zip(shown, gain):
-        dx, dy = OFFSETS.get(m, (9, -4))
-        b.annotate(LABELS[m], (g["cond_A"], g["speedup"]), xytext=(dx, dy), fontsize=10.5,
-                   textcoords="offset points", ha="left" if dx > 0 else "right")
-    b.set_xscale("log")
-    b.set_yscale("log")
-    b.set_xlim(1e6, 1e18)
-    b.set_ylim(10, 1e6)
-    b.set_xticks([1e6, 1e9, 1e12, 1e15])
-    b.minorticks_off()
-    b.set_xlabel("Condition number after ignition")
-    b.set_ylabel("Speed-up of GMRES\nfrom preconditioning")
-    b.grid(color="#eeeeee")
-    for ax, tag, x in ((a, "(a)", -0.4), (b, "(b)", -0.27)):
-        ax.set_title(tag, loc="left", x=x)
+    cond, gain, steps = np.array(cond), np.array(gain), np.array(steps)
+    size = [SPECIES[m] for m in shown]
+    fig, ax = plt.subplots(figsize=(7.4, 4.9))
+    points = ax.scatter(cond[:, 2], gain[:, 2], c=np.log10(size), s=110, zorder=3,
+                        cmap=LinearSegmentedColormap.from_list("size", ["#a9cbf2", "#0b3566"]))
+    shift = {"Butane": (4, -17), "TwoButonane": (10, 1), "JetA": (-10, 2), "A2": (9, -9),
+             "C5": (-10, 1), "Hydrogen": (-4, 10), "GRI": (10, -7)}
+    for m, x, y in zip(shown, cond[:, 2], gain[:, 2]):
+        dx, dy = shift.get(m, (10, -4))
+        ax.annotate(LABELS[m], (x, y), xytext=(dx, dy), textcoords="offset points",
+                    ha="right" if dx == -10 else "left", fontsize=11)
+    ax.axhline(1, color="#555555", ls="--", lw=1.2, zorder=0)
+    ax.annotate("Direct solver is faster", (1, 1), xycoords=("axes fraction", "data"),
+                xytext=(0, -5), textcoords="offset points", ha="right", va="top",
+                fontsize=10.5, color="#555555")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(1e4, 1e18)
+    ax.set_ylim(0.6, 10)
+    ax.set_xticks([1e6, 1e9, 1e12, 1e15])
+    ax.set_yticks([1, 2, 5, 10], ["1", "2", "5", "10"])
+    ax.minorticks_off()
+    ax.grid(color="#eeeeee")
+    ax.set_xlabel("Condition number after ignition")
+    ax.set_ylabel("Speed-up over the direct solver")
+    bar = fig.colorbar(points, ticks=np.log10([15, 50, 100, 200, 400, 885]))
+    bar.ax.set_yticklabels(["15", "50", "100", "200", "400", "885"])
+    bar.ax.minorticks_off()
+    bar.set_label("Species in model")
     os.makedirs("figures", exist_ok=True)
     fig.savefig("figures/conditioning.pdf", bbox_inches="tight")
     plt.close(fig)
+    change = gain[:, 2] / gain[:, 0]
     print("figures/conditioning.pdf")
+    print(f"speed-up after ignition {gain[:, 2].min():.2f} to {gain[:, 2].max():.2f}; rank "
+          f"correlation with condition number {spearmanr(cond[:, 2], gain[:, 2])[0]:.2f}, "
+          f"with size {spearmanr(size, gain[:, 2])[0]:.2f}")
+    print(f"before to after ignition, medians: condition number x{np.median(cond[:, 2] / cond[:, 0]):.0f}, "
+          f"speed-up x{np.median(change):.2f} (range {change.min():.2f} to {change.max():.2f}), "
+          f"steps ratio x{np.median(steps[:, 2] / steps[:, 0]):.2f}, cost per step "
+          f"x{np.median(change / (steps[:, 2] / steps[:, 0])):.2f}")
 
 
 if __name__ == "__main__":

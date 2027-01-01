@@ -31,7 +31,7 @@ MODELS = ["A2", "A3", "C1", "C5"]
 CASES = ["0ep00", "0ep00-efo", "0ep00-etb", "0ep00-etb-efo"]
 CASE_LABELS = ["neglect third-body\n& fall-off", "include \n fall-off",
                "include \n third-body", "include third-body \n& falloff"]
-PROBLEM = "well_stirred_reactor"
+PROBLEM = "plug_flow_reactor"  # the flow reactor the paper calls its WSR
 YML = "approx_ctdev.yaml"
 
 
@@ -90,14 +90,14 @@ def _bar_figure(field, ylabel, outname, logy=False):
 
 
 def main():
-    _bar_figure("speedup", "Speed-up", "approx-well_stirred_reactor-speedup.pdf")
-    _bar_figure("steps_ratio", "Steps ratio", "approx-well_stirred_reactor-steps-ratio.pdf")
-    _bar_figure("lin_iters", "Linear Iterations", "approx-lin_iters-well_stirred_reactor.pdf")
+    _bar_figure("speedup", "Speed-up", "approx-wsr-speedup.pdf")
+    _bar_figure("steps_ratio", "Steps ratio", "approx-wsr-steps-ratio.pdf")
+    _bar_figure("lin_iters", "Linear Iterations", "approx-lin_iters-wsr.pdf")
     _bar_figure("nonlinear_iters", "Nonlinear Iterations",
-                "approx-nonlinear_iters-well_stirred_reactor.pdf")
+                "approx-nonlinear_iters-wsr.pdf")
     _bar_figure("condition", "Condition Number",
-                "approx-condition-well_stirred_reactor.pdf", logy=True)
-    _bar_figure("sparsity", "Sparsity [\\%]", "approx-sparsity-well_stirred_reactor.pdf")
+                "approx-condition-wsr.pdf", logy=True)
+    _bar_figure("sparsity", "Sparsity [%]", "approx-sparsity-wsr.pdf")
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ Usage (from scripts/surf-journal, ct-dev env):
     python param_ctdev.py status
     python param_ctdev.py combine         # -> param_ctdev.yaml, fork-style keys
     python param_ctdev.py figures         # -> figures/{T,Phi}contour_*_Butane.pdf
+    python param_ctdev.py paper_figure    # -> figures/threshold-conditions-butane.pdf
 
 combine() writes keys in the fork format Butane-<token>-<phi>-<T> so the
 contour slicing mirrors threshold.py:create_perturbed_contour; figures() is
@@ -302,6 +303,54 @@ def figures(in_yml=yml, outdir="figures"):
     print(f"wrote {len(T_VALS)} Tcontour + {len(PHI_VALS)} Phicontour PDFs to {outdir}/")
 
 
+def paper_figure(in_yml=yml, out="figures/threshold-conditions-butane.pdf", phi0=0.9, T0=1350):
+    """Speed-up over threshold for (a) every temperature at phi0 and (b) every
+    equivalence ratio at T0: one cell per simulation and one color scale, with
+    gray at parity so red cells are the ones slower than the direct solver."""
+    from matplotlib.colors import LinearSegmentedColormap, Normalize
+    with open(in_yml) as f:
+        data = ruamel.yaml.YAML(typ="safe").load(f)
+    runtime = {}
+    for key, entry in data.items():
+        _, tok, phi, T = key.split("-")
+        runtime[tok, round(float(phi), 1), int(float(T))] = entry[PROBLEM]["runtime"]
+    tokens = ["0ep00"] + [f"1em{i:02d}" for i in range(18, 0, -1)]
+
+    def row(phi, T):
+        return [runtime["mass", phi, T] / runtime[tok, phi, T] for tok in tokens]
+
+    panels = [("(a) Equivalence ratio %.1f" % phi0, "Initial temperature [K]",
+               T_VALS, [row(phi0, T) for T in T_VALS], 2),
+              ("(b) Initial temperature %d K" % T0, "Equivalence ratio",
+               PHI_VALS, [row(phi, T0) for phi in PHI_VALS], 1)]
+    low, high = 0.75, 2.25
+    stops = [(0.75, "#e34948"), (1, "#efefef"), (1.35, "#b5d2f5"), (1.75, "#4a8fe0"), (2.25, "#0d366b")]
+    cmap = LinearSegmentedColormap.from_list("parity", [((v - low) / (high - low), c) for v, c in stops])
+    style = {"font.family": "serif", "mathtext.fontset": "cm", "font.size": 9}
+    with plt.rc_context(style):
+        fig, axes = plt.subplots(1, 2, figsize=(6.5, 3.3), layout="constrained")
+        for ax, (title, ylabel, yvals, z, every) in zip(axes, panels):
+            z = np.array(z)
+            assert low <= z.min() and z.max() <= high
+            im = ax.pcolormesh(z, cmap=cmap, norm=Normalize(low, high),
+                               edgecolors="white", linewidth=0.4)
+            ax.set_title(title, fontsize=9.5)
+            ax.set_ylabel(ylabel)
+            ax.set_xlabel("Threshold")
+            ax.set_yticks(np.arange(0, len(yvals), every) + 0.5, yvals[::every])
+            shown = [0, 6, 10, 14, 18]
+            ax.set_xticks([i + 0.5 for i in shown],
+                          ["0"] + [f"$10^{{-{19 - i}}}$" for i in shown[1:]])
+            ax.tick_params(length=2)
+            print(f"{title}: {z.min():.2f} to {z.max():.2f}")
+        cbar = fig.colorbar(im, ax=axes, pad=0.02, aspect=25)
+        cbar.set_label("Speed-up")
+        cbar.set_ticks([0.75, 1, 1.25, 1.5, 1.75, 2, 2.25])
+        fig.savefig(out)
+        plt.close(fig)
+    print(f"saved {out}")
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if not args or args[0] == "run":
@@ -314,5 +363,7 @@ if __name__ == "__main__":
         combine()
     elif args[0] == "figures":
         figures()
+    elif args[0] == "paper_figure":
+        paper_figure()
     else:
         print(__doc__)
