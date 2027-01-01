@@ -22,7 +22,8 @@ left of it after preconditioning. Five kinds of case, with one JSON file each:
 Condition numbers are compared before, during and after ignition, never at one
 end time, because models are at different stages of the reaction at a given time.
 
-    python conditioning.py run [nrepeats] [model,model]    # resumable
+    python conditioning.py run [nrepeats] [model,model]    # resumable; all but `after`
+    python conditioning.py after [nrepeats] [model,model]  # resumable; needs `run` first
     python conditioning.py combine       # conditioning_data/{phases,variants,noprec,after}.csv
     python conditioning.py figures       # figures/conditioning.pdf
 """
@@ -267,10 +268,6 @@ def run(nrepeats, chosen=None):
                 print(f"FAILED {os.path.basename(p)}: probing changed the solver's path")
                 ok = False
         ok &= cell(path(model, "noprec"), model, surf, "precon", limited, unpreconditioned=True)
-        if os.path.exists(path(model, "precon", "time0")):
-            t_ig = ignition(load(path(model, "precon", "time0")))
-            ok &= cell(path(model, "after"), model, surf, AFTER_START * t_ig, nrepeats,
-                       func=continued)
     for model in VARIANT_MODELS:
         if chosen and model not in chosen:
             continue
@@ -283,6 +280,23 @@ def run(nrepeats, chosen=None):
                 if os.path.exists(p0):
                     ok &= cell(path(*parts, "probe"), model, surf, "precon",
                                prober(load(p0), True), **terms)
+    return ok
+
+
+def run_after(nrepeats, chosen=None):
+    """The `after` cases; they need the ignition times of the `run` cases."""
+    warnings.simplefilter("ignore")
+    ok = True
+    for model, surf in MODELS:
+        if chosen and model not in chosen:
+            continue
+        if not os.path.exists(path(model, "precon", "time0")):
+            print(f"FAILED {model}_after.json: run the conditioning cases first", flush=True)
+            ok = False
+            continue
+        t_ig = ignition(load(path(model, "precon", "time0")))
+        ok &= cell(path(model, "after"), model, surf, AFTER_START * t_ig, nrepeats,
+                   func=continued)
     return ok
 
 
@@ -446,9 +460,10 @@ def figures():
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "run":
-        sys.exit(not run(int(sys.argv[2]) if len(sys.argv) > 2 else 5,
-                         sys.argv[3].split(",") if len(sys.argv) > 3 else None))
+    if cmd in ("run", "after"):
+        sys.exit(not (run if cmd == "run" else run_after)(
+            int(sys.argv[2]) if len(sys.argv) > 2 else 5,
+            sys.argv[3].split(",") if len(sys.argv) > 3 else None))
     elif cmd == "combine":
         combine()
     elif cmd == "figures":

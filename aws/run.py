@@ -11,8 +11,8 @@ directories, so stopping and restarting resumes where it left off.
 
 Order: the short campaigns first, then the size sweep and light-off runs, then
 one repeat of the expensive 3,800-34,000-variable network study from small to
-large, then its extra repeats, and finally the short surface-cost and
-conditioning studies.
+large, then its extra repeats, and finally the short surface-cost, conditioning
+and after-ignition studies.
 
 Settings (environment variables, with defaults):
     SC_NRUNS=3               repeats for the ordinary campaigns
@@ -65,7 +65,8 @@ STAGES = [("approx", 0.2 * _r), ("perf", 6.4 * _r), ("perf_nosurf", 6.2 * _r),
           ("egr_isooctane", 10.2 * _r), ("lightoff_precon", 1.5), ("sweep", 12.0),
           ("egr_decane", 28.0 * _r), ("lightoff_dense", DENSE_WALL_H),
           ("egr_md_first", sum(MD_HOURS[:MD_MAX_N])), ("egr_md_repeats", md_repeat_hours()),
-          ("surface_cost", 0.7), ("conditioning", 0.9)]
+          ("surface_cost", 0.7), ("conditioning", 0.5),
+          ("after_ignition", 0.4)]
 
 
 def md_plan(first):
@@ -130,6 +131,8 @@ def commands(stage):
         return [drv("surface_cost.py", "run", "5")]
     if stage == "conditioning":               # short runs: always 5 repeats
         return [drv("conditioning.py", "run", "5")]
+    if stage == "after_ignition":             # uses the conditioning stage's ignition times
+        return [drv("conditioning.py", "after", "5")]
     if stage == "connector":
         return [([sys.executable, "-c",
                   f"import connector; connector.run_production({NRUNS})"], dict(os.environ))]
@@ -171,9 +174,8 @@ def signature(stage):
     """Settings that decide how much work a stage is; raising one reopens it."""
     if stage.startswith("egr_md"):
         return f"{stage} N<={MD_MAX_N} reps={MD_REPS} nruns={NRUNS}"
-    if stage == "conditioning":               # reopened when its after-ignition case was added
-        return "conditioning with after-ignition"
-    if stage.startswith("lightoff") or stage in ("sweep", "surface_cost"):
+    if stage.startswith("lightoff") or stage in ("sweep", "surface_cost", "conditioning",
+                                                 "after_ignition"):
         return stage
     return f"{stage} nruns={NRUNS}"
 
